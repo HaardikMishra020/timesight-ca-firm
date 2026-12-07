@@ -8,11 +8,11 @@ work precedes frontend feature work.
 - [x] Create local Git repository and copy the PRD.
 - [x] Record engineering decisions and a complete work breakdown.
 - [ ] Create private GitHub repository, connect remote and push planning commit.
-- [ ] Scaffold pnpm workspace, NestJS API/worker and Next.js placeholder.
+- [x] Scaffold pnpm workspace, NestJS API and Next.js placeholder.
 - [ ] Configure strict TypeScript, lint, formatting, Jest and CI.
-- [ ] Add environment examples, configuration validation and local PostgreSQL.
-- [ ] Convert planning DDL into versioned migrations; run on PostgreSQL.
-- [ ] Seed synthetic employees, clients, categories and sample messages.
+- [x] Add environment examples, configuration validation and local PostgreSQL.
+- [x] Convert planning DDL into versioned migrations; run on PostgreSQL.
+- [x] Seed synthetic employees, clients, categories and sample messages.
 
 ## 1. Identity, secrets and settings
 
@@ -35,8 +35,8 @@ work precedes frontend feature work.
 
 - [ ] Parse .xlsx, .xls and .csv with multi-sheet/layout mapping cache.
 - [ ] Extract text lines via versioned AI gateway and strict DTO schema.
-- [ ] Deterministic hours parser; reject missing or invalid hours.
-- [ ] Date resolver including accepted sent-date fallback in firm timezone.
+- [x] Deterministic hours parser; reject missing or invalid hours.
+- [x] Date resolver including accepted sent-date fallback in firm timezone.
 - [ ] Employee from verified sender only; validate per-line/day/future limits.
 - [ ] Client seed/import, aliases, exact/fuzzy match and ambiguity handling.
 - [ ] Category defaults, admin edits, learned examples and classification.

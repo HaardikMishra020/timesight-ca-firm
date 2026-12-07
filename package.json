@@ -1,0 +1,11 @@
+{
+  "name": "timesight",
+  "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build:api": "pnpm --filter @timesight/api build",
+    "test:api": "pnpm --filter @timesight/api test",
+    "start:api": "pnpm --filter @timesight/api start"
+  }
+}

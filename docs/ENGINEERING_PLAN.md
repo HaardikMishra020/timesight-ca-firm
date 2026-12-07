@@ -64,7 +64,8 @@ be measured in the pilot.
 
 ## Data design
 
-`schema-proposal.sql` is the planning schema. Core relationships are
+`schema-proposal.sql` is the planning schema, now executed successfully on
+PostgreSQL 16 with pgvector. Core relationships are
 Gmail connection -> email -> attachment/extraction run -> time entry -> review/audit.
 Clients own aliases; categories and learning examples aid normalization. A run-local
 source reference identifies attachment/sheet/row or a text span with an occurrence
@@ -72,10 +73,14 @@ number. Reprocessing supersedes pending rows transactionally and leaves
 admin-confirmed rows intact. Source emails and derived data have an explicit
 deletion workflow including object storage.
 
-The SQL proposal must be converted to versioned Drizzle migrations and executed
-against a real PostgreSQL instance before the API uses it. The schema validator
-has one known false positive on the dimensions column of a composite FK; a
-single-column dimensions index has no expected query path.
+The initial DDL is `apps/api/migrations/0001_initial.sql`, applied by an
+advisory-locking migration runner. Parameterized SQL repositories are used for
+reporting and transactional workflows. Drizzle remains an option for later
+CRUD-heavy modules; it is not necessary for the first backend slice. The schema
+validator has one known false positive on the dimensions column of a composite
+FK; a single-column dimensions index has no expected query path.
+Migration `0002_case_insensitive_emails.sql` enforces the email allow-list key
+case-insensitively without rewriting the already-applied initial migration.
 
 ## Backend API contracts
 
