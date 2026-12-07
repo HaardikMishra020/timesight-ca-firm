@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { compileHoursQuery, ReportFilters } from '../domain/report-query';
+import { compileHoursQuery, compilePendingHoursQuery, ReportFilters } from '../domain/report-query';
 
 export type HoursReport = {
   confirmedMinutes: number;
@@ -13,16 +13,12 @@ export type HoursReport = {
 /** Query reporting views; missing pending minutes are counted, never coerced into hours. */
 export async function getHoursReport(pool: Pool, filters: ReportFilters): Promise<HoursReport> {
   const confirmed = compileHoursQuery(filters, 'confirmed');
-  const pending = compileHoursQuery(filters, 'pending');
-  const missing = pending.sql.replace(
-    'COALESCE(SUM(minutes), 0)::bigint AS minutes, COUNT(*)::bigint AS entry_count',
-    '0::bigint AS minutes, COUNT(*)::bigint AS entry_count'
-  ) + ' AND minutes IS NULL';
-  const known = pending.sql + ' AND minutes IS NOT NULL';
+  const known = compilePendingHoursQuery(filters, 'known');
+  const missing = compilePendingHoursQuery(filters, 'missing');
   const [confirmedResult, pendingResult, missingResult, unallocatedResult] = await Promise.all([
     pool.query(confirmed.sql, confirmed.values),
-    pool.query(known, pending.values),
-    pool.query(missing, pending.values),
+    pool.query(known.sql, known.values),
+    pool.query(missing.sql, missing.values),
     pool.query(`SELECT COUNT(*)::bigint AS count FROM time_entries
       WHERE status = 'needs_review' AND (client_id IS NULL OR work_date IS NULL)`)
   ]);

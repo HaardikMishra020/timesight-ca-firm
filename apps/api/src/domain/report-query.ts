@@ -34,6 +34,16 @@ export function compileHoursQuery(filters: ReportFilters, status: 'confirmed' | 
   };
 }
 
+export function compilePendingHoursQuery(filters: ReportFilters, completeness: 'known' | 'missing'): ReportQuery {
+  const { clauses, values } = whereFor(filters);
+  clauses.push(completeness === 'known' ? 'minutes IS NOT NULL' : 'minutes IS NULL');
+  return {
+    sql: `SELECT COALESCE(SUM(minutes), 0)::bigint AS minutes, COUNT(*)::bigint AS entry_count
+      FROM reporting_pending_entries WHERE ${clauses.join(' AND ')}`,
+    values
+  };
+}
+
 const dimensions = {
   client: ['client_id', 'client_name'],
   employee: ['employee_id', 'employee_name'],

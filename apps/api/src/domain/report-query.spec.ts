@@ -1,4 +1,4 @@
-import { compileGroupedHoursQuery, compileHoursQuery } from './report-query';
+import { compileGroupedHoursQuery, compileHoursQuery, compilePendingHoursQuery } from './report-query';
 
 describe('report query compiler', () => {
   test('binds entity identifiers as values and fixes reporting view', () => {
@@ -15,6 +15,11 @@ describe('report query compiler', () => {
     const filters = { from: '2026-04-01', toExclusive: '2026-07-01' };
     expect(compileGroupedHoursQuery(filters, 'client').sql).toContain('GROUP BY client_id, client_name');
     expect(() => compileGroupedHoursQuery(filters, 'client; DROP TABLE emails')).toThrow('Unsupported');
+  });
+  test('separates pending entries with known and missing minutes in SQL', () => {
+    const filters = { from: '2026-04-01', toExclusive: '2026-07-01' };
+    expect(compilePendingHoursQuery(filters, 'known').sql).toContain('minutes IS NOT NULL');
+    expect(compilePendingHoursQuery(filters, 'missing').sql).toContain('minutes IS NULL');
   });
 });
 

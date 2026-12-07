@@ -7,7 +7,7 @@ work precedes frontend feature work.
 
 - [x] Create local Git repository and copy the PRD.
 - [x] Record engineering decisions and a complete work breakdown.
-- [ ] Create private GitHub repository, connect remote and push planning commit.
+- [x] Create GitHub repository, connect remote and push planning commit (public by user choice).
 - [x] Scaffold pnpm workspace, NestJS API and Next.js placeholder.
 - [ ] Configure strict TypeScript, lint, formatting, Jest and CI.
 - [x] Add environment examples, configuration validation and local PostgreSQL.
