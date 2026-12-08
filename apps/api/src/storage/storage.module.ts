@@ -1,6 +1,16 @@
 import { Global, Module } from '@nestjs/common';
-import { ObjectStore } from './object-store';
+import { EnvelopeService } from '../security/envelope';
+import { LocalObjectStore, ObjectStore } from './object-store';
 
 @Global()
-@Module({ providers: [ObjectStore], exports: [ObjectStore] })
+@Module({
+  providers: [
+    {
+      provide: ObjectStore,
+      inject: [EnvelopeService],
+      useFactory: (envelope: EnvelopeService) => new LocalObjectStore(envelope, process.env.OBJECT_STORE_DIR),
+    },
+  ],
+  exports: [ObjectStore],
+})
 export class StorageModule {}

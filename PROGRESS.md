@@ -1,56 +1,76 @@
 # Progress and restart point
 
-## Current unverified code session
+## 8 December 2026: T04–T07 finished and verified with recorded responses
 
-At the owner's request, the previous session wrote implementation code without running tests, builds, migrations or browser checks, and without adding unit tests. The earlier T01–T03 results below do not validate that code. Do not mark remaining tasks complete until their acceptance checks are run.
+The owner lifted the code-only rule for this pass. T04–T07 now have tests, and the bugs found in the audit below are fixed. Nothing here has been tried with live Google credentials or a deployment object store.
 
-## 8 December 2026: status audit of uncommitted T04–T07 code
+**Checks run on the working tree:**
 
-This audit read the code and ran the existing checks. It did not change code, apply migrations or exercise the browser.
+- `pnpm test:api` with `TEST_DATABASE_URL`: 97/97 pass in 17 suites (was 48 in 11).
+- `pnpm build:api`, `pnpm build:web`, `pnpm lint` and `pnpm format:check` all pass.
+- Migrations 0004 and 0005 are applied to `timesight_test` only. Apply them to `timesight_demo` before running the worker against it.
 
-**Uncommitted work on `main` (on top of `3041998`):** `apps/api/src/security/envelope.ts` and module, `src/storage/object-store.ts` and module, `src/gmail/` (connection and sync controllers and services), `src/worker.ts`, `migrations/0004_gmail_jobs.sql`, and edits to `app.module.ts`, `config.ts`, `.env.example`, `.gitignore` (`apps/api/objects/`), `package.json` (`mailparser`, `xlsx@0.18.5`, `@types/mailparser`, `worker` script) and `pnpm-lock.yaml`. None of it has tests.
+**T04, encryption and secret hygiene** (`src/security/`):
 
-**Check results** (audit, then updated after step 1 on 8 December 2026; step 1 changed only formatting and the worker's function name, not behavior):
+- `EnvelopeService` uses AES-256-GCM with the key ID stored in the row and a purpose bound as associated data, so a ciphertext copied to another row or column cannot be opened.
+- Keys come through a `KeyProvider` interface. `EnvironmentKeyProvider` reads `ACTIVE_KEY_ID` and `ENCRYPTION_KEYS_JSON`; a cloud KMS provider can implement the same interface once hosting is chosen.
+- Every failure raises a code-only `EnvelopeError`; messages never contain plaintext or key material.
+- `rotateStoredSecrets` re-encrypts Gmail refresh tokens, client PAN/GSTIN and AI keys under the active key, one transaction per column, and writes an audit row with counts only. Run it with `pnpm --filter @timesight/api rotate-keys` after a build. Keep the old key in `ENCRYPTION_KEYS_JSON` until the run succeeds.
+- Client PAN/GSTIN: Admin-only `PUT /reference/clients/:id/tax-ids` validates the formats and stores them encrypted. The response and audit row say only whether each value is set.
+- `redactSecrets` scrubs sensitive keys and buffers from audit metadata.
+- Tests: `src/security/envelope.spec.ts`, `src/security/redact.spec.ts` and `test/secrets.int.spec.ts`. They cover the round trip, tampering, wrong or missing keys, a moved ciphertext, rotation (including that rotation runs only once), clearing a value, and the absence of plaintext or ciphertext in responses and audit JSON.
 
-| Check                                    | Result                                                                                                                                                        |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm build:api`                         | Was failing: in `src/worker.ts`, a function named `process` shadowed the global `process` (TS2339). **Fixed in step 1** (renamed to `drainJobs`); now passes. |
-| `pnpm format:check`                      | Was failing on 8 new files. **Fixed in step 1** with Prettier; now passes.                                                                                    |
-| `pnpm lint`                              | Passes for the API and the web app.                                                                                                                           |
-| `pnpm test:api` with `TEST_DATABASE_URL` | 48/48 pass in 11 suites, before and after step 1. These are the T01–T03 tests; none cover the new code.                                                       |
-| `pnpm build:web`                         | Passes.                                                                                                                                                       |
-| Migrations                               | **Step 1 applied 0004 to `timesight_test`** (0001–0004). `timesight_demo` still has 0001–0003; apply 0004 there before running the worker against it.         |
-| Local `.env`                             | `ACTIVE_KEY_ID`, `ENCRYPTION_KEYS_JSON` and `OBJECT_STORE_DIR` are not set, so the encryption, storage and Gmail paths cannot run locally yet.                |
+**T05, Gmail connection** (`src/gmail/gmail-connection.service.ts`):
 
-**What exists and what is still missing, by task:**
+- All Google calls now go through the `GmailApi` adapter (`src/gmail/gmail-api.ts`).
+- Disconnect wipes the token, revokes it at Google on a best-effort basis, and **keeps the history cursor**, so a reconnect resumes from the last sync point.
+- Connect, reconnect and disconnect are each audited.
+- Reconnecting re-queues failed jobs, except those that failed permanently.
+- Only an explicit OAuth rejection (`invalid_grant`, 400/401) marks the connection `reauthorization_required`; network faults stay retryable.
 
-- **T04 encryption (partial).** An AES-256-GCM envelope (`v1 | nonce | tag | ciphertext`) with a key ID stored separately, purpose-bound AAD, a `rotate()` helper, and failure on a missing key or corrupt envelope. Still missing: a KMS adapter (only the environment-variable key provider exists), a rotation job that re-encrypts stored rows, encryption of client PAN/GSTIN (the `pan_ciphertext` and `gstin_*` columns are unused), redaction tests, and any tests at all.
-- **T05 Gmail connection (partial).** An Admin-only `GET /gmail/connection`, `/start`, `/callback` and `POST /disconnect`. It requests the read-only scope with a signed, expiring state cookie bound to the user, checks the account through the Gmail profile, refuses a second account, encrypts the refresh token and leaves it out of responses, and wipes the token on disconnect with an audit row. Problems:
-  1. Disconnect sets `history_id=NULL`, so reconnecting rescans from `connection_start_at` instead of resuming from the last sync point. The rescan is idempotent but does not meet the T05 acceptance check.
-  2. Connect and reconnect are not audited.
-  3. Any token-refresh error, including a network failure, marks the connection `reauthorization_required`.
-  4. There are no state-transition or failure-path tests.
-- **T06 discovery and worker (partial).** It covers incremental `history` paging, a full rescan when the cursor is missing or expired (HTTP 404), a `gmail_message_jobs` queue with `FOR UPDATE SKIP LOCKED`, exponential backoff up to 6 attempts, a 15-minute stuck-job sweeper, a check that the sender is an active employee before the raw message is fetched, `ON CONFLICT` deduplication, and a worker that polls every 10 minutes. Problems:
-  1. The worker does not build (see above).
-  2. Jobs that end `failed`, for example after 6 attempts while the token is revoked, are never queued again, because discovery's `ON CONFLICT DO NOTHING` skips them. Those messages are silently lost.
-  3. Queued `emails` rows are never processed: nothing parses MIME, saves `email_attachments` or runs extraction. `mailparser` and `xlsx` are installed but not used.
-  4. Gmail calls use `fetch` directly instead of an injectable adapter, so the recorded-response tests T06 requires cannot be written without refactoring.
-  5. There are no ingestion health endpoints and no tests.
-- **T07 object storage (partial).** A local-filesystem store that encrypts each object, creates files with `0600` permissions and never overwrites them (`wx`), has a 10 MiB limit and a MIME allowlist, validates keys, and removes orphaned objects after a duplicate insert or a failure. Problems: the SHA-256 it computes for the raw message is not saved (`emails` has no checksum column); there is no configurable adapter interface for the deployment object store; there are no failure fixtures or tests.
-- **Dependency risk for T08:** `xlsx@0.18.5` is the last npm release of SheetJS and has known advisories (prototype pollution, ReDoS). Before parsing untrusted attachments, replace it with the vendor's current build or another parser.
+**T06, discovery and worker** (`src/gmail/gmail-sync.service.ts`):
 
-**Task status:** T01–T03 are done and verified. T04–T07 are partly written and unverified. T08–T20 have not started; besides that, only the earlier synthetic demo pieces exist (the fixture parser, review confirm/discard, client creation and basic reports).
+- An advisory lock stops the API and worker from running discovery at the same time.
+- A job can only be claimed while its mailbox is connected. A revoked token parks the job without spending an attempt.
+- Permanent failures (message deleted from Gmail, message too large) are not retried. Jobs left by a crashed worker are swept back to `ready`, or to `failed` once out of attempts.
+- `senderAddress` parses only a well-formed address.
+- New Admin-only `GET /gmail/health` returns counts and failure codes, never message IDs or senders.
+- Tests: `test/gmail-ingestion.int.spec.ts` (16 tests using the recorded adapter in `test/fakes/recorded-gmail.ts`) and `src/gmail/gmail-sync.spec.ts`. They cover forged state, the token never appearing in responses, refusing a different account, the first rescan, a removed or unknown sender (its raw message is never fetched), duplicate delivery without orphaned objects, transient and storage failures with backoff, deleted and oversized messages, a revoked token, network faults during token refresh, reconnect resuming the cursor, expired-cursor rescan, the crash sweeper, health output and disconnect.
 
-**Next, in order:**
+**T07, object storage** (`src/storage/object-store.ts`):
 
-1. ~~Rename the worker's `process` function, run Prettier, and make `pnpm build:api` pass.~~ Done 8 December 2026.
-2. ~~Apply 0004 to `timesight_test`.~~ Done 8 December 2026.
-3. Finish T04: envelope tests (round trip, wrong key ID, tampering, purpose mismatch, rotation), a KMS adapter interface, PAN/GSTIN encryption and a redaction test.
-4. Finish T05 and T06: put the Gmail HTTP calls behind an adapter; resume from the last sync point on reconnect; re-queue `failed` jobs after reauthorization; audit connect events; add recorded-response tests for duplicate delivery, removed sender, revoked token, expired cursor and worker crash.
-5. Finish T07: an adapter interface, checksum persistence and failure fixtures.
-6. Then T08 (MIME and attachment parsing that turns queued emails into extraction runs), T09 and T10, which are the critical path to live ingestion.
+- `ObjectStore` is an abstract class used for dependency injection; `LocalObjectStore` implements it. A deployment store such as S3 or GCS would be another subclass.
+- Size limits are set per type: 35 MiB for raw MIME and 10 MiB for attachments.
+- Errors are code-only `StorageError`s. Delete succeeds when the object is already gone.
+- Migration `0005_email_raw_checksum.sql` adds `emails.raw_sha256` and `raw_size_bytes`, which the worker now fills in.
+- Tests: `src/storage/object-store.spec.ts`.
 
-T15 (SQL-only reporting role and permissions) can be built alongside the extraction work because its core report code already exists.
+**Still open in this area:**
+
+- **Live checks:** Google OAuth and Gmail sync against a test mailbox, the worker running as its own process (`pnpm --filter @timesight/api worker`), and a cloud KMS and object-store provider all wait on credentials and the hosting choice. There is no frontend UI to connect Gmail yet.
+- **Queued emails are not processed:** nothing parses MIME, saves `email_attachments` or advances an email's status. That is T08.
+- **Sender spoofing risk:** the sender is checked against the `From` header only. Before trusting live mail, check the `Authentication-Results` header (DKIM/SPF alignment) so a forged `From` cannot create entries.
+- **No alerts:** health is exposed only through the endpoint.
+- **Not handled yet:** AI-key wiping on delete belongs to T16.
+- **Dependency risk:** `xlsx@0.18.5` has known advisories (prototype pollution, ReDoS). Replace it before T08 parses untrusted attachments.
+
+**Task status:** T01–T07 are done; T05–T07 are verified with recorded responses only. T08–T20 have not started; only the earlier synthetic demo pieces exist (the fixture parser, review confirm/discard, client creation and basic reports).
+
+**Next:** T08, MIME and attachment parsing that turns queued emails into extraction runs and replaces `xlsx@0.18.5`. Then T09 and T10. T15 (SQL-only reporting role and permissions) can run alongside them.
+
+## 8 December 2026: earlier status audit (history)
+
+An audit of the uncommitted, untested T04–T07 code, committed as `f7181b7`, found these problems; this pass fixed them all:
+
+- `worker.ts` did not compile because a local `process` function shadowed the global.
+- Eight files failed Prettier.
+- Migration 0004 was not applied anywhere.
+- Disconnect cleared the history cursor, so reconnect rescanned instead of resuming.
+- Jobs that ended `failed` were never queued again, so their messages were lost.
+- Any token error marked the connection for reauthorization, even a network fault.
+- Connect and reconnect were not audited.
+- The raw-message checksum was not saved.
+- Gmail and storage had no adapters, and none of the code had tests.
 
 ## 8 December 2026 — T01, T02 and T03 verification
 

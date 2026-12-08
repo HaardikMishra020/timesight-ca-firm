@@ -1,8 +1,6 @@
 # Project todos
 
-**Verification decision (8 December 2026):** The previous implementation session was code-only at the owner's request. It wrote no tests and ran no build, migration or browser checks. Unchecked items below are not complete.
-
-**Status audit (8 December 2026):** T01–T03 are done. T04–T07 have uncommitted, untested code marked _(partial)_ below. Step 1 (same day) fixed the `worker.ts` build error and the formatting and applied migration 0004 to `timesight_test`: build, lint, format, the 48 existing tests and `build:web` all pass. The new code still has no tests. T08–T20 have not started. The details and the ordered next steps are in `PROGRESS.md`.
+**Status (8 December 2026):** T01–T07 are done, with 97 tests passing. T05–T07 are verified only with recorded Gmail responses and the local object store; live Google, KMS and deployment storage checks still need credentials and the hosting choice. The earlier code-only rule was lifted for this pass. Evidence is in `PROGRESS.md`.
 
 Each item is complete only when code, tests and documentation agree. See
 `PROGRESS.md` for current evidence and `docs/IMPLEMENTATION_TASKS.md` for
@@ -25,17 +23,17 @@ gates at the owner's request; the full PRD remains open.
 - [x] Google sign-in code with pre-approved email and immutable Google subject binding; callback and database tests passed (live credentials still needed).
 - [x] Owner/Admin role membership and route authorization tests, including dual membership.
 - [x] Firm timezone, financial year, threshold and settings audit tests.
-- [ ] Encryption envelope with key IDs, KMS adapter and secret redaction tests. _(partial: AES-256-GCM envelope with environment keys and a `rotate()` helper; no KMS adapter, no row-rotation job, PAN/GSTIN not encrypted, no tests)_
-- [ ] Separate Gmail OAuth grant; connect/disconnect/reconnect states. _(partial: connect, callback, disconnect and status exist with an encrypted token; reconnect rescans instead of resuming from last sync; connect is not audited; no tests)_
+- [x] Encryption envelope with key IDs, KMS adapter seam, rotation, PAN/GSTIN encryption and redaction tests. _(A cloud KMS provider is pending the hosting choice; AI-key wiping is part of T16.)_
+- [x] Separate Gmail OAuth grant; connect/disconnect/reconnect states with audit; reconnect resumes the cursor. _(Recorded responses only; live OAuth not yet tried.)_
 
 ## 2. Gmail ingestion and durable jobs
 
-- [ ] Poll scheduler, incremental history cursor and expired-cursor recovery. _(partial: code written and compiles; untested)_
-- [ ] Verify active sender before storing body or attachments. _(partial: checks the metadata sender before fetching the raw message; untested)_
-- [ ] Store raw messages/attachments and message metadata securely. _(partial: raw MIME is stored encrypted on the local filesystem; attachments are not split out or saved, the checksum is not persisted, no adapter interface)_
-- [ ] Idempotent Gmail ID constraint and job deduplication/retry/sweeper. _(partial: migration 0004 applied to `timesight_test` only; jobs that end `failed` are never re-queued, so those messages are lost)_
-- [ ] Email state machine and ingestion health endpoints/alerts. _(not started: queued emails are never processed; no health endpoints)_
-- [ ] Tests for duplicate delivery, removed sender, revoked token and bad file.
+- [x] Poll scheduler, incremental history cursor and expired-cursor recovery. _(The worker process has not been run live.)_
+- [x] Verify active sender before storing body or attachments. _(Uses the `From` header only; add a DKIM/SPF `Authentication-Results` check before trusting live mail.)_
+- [ ] Store raw messages/attachments and message metadata securely. _(Partial: raw MIME is encrypted, with checksum and size saved, behind the `ObjectStore` adapter; splitting out attachments is T08; no deployment store yet.)_
+- [x] Idempotent Gmail ID constraint and job deduplication/retry/sweeper; failed jobs re-queued on reconnect.
+- [ ] Email state machine and ingestion health endpoints/alerts. _(Partial: `GET /gmail/health` exists; nothing moves emails past `queued` (T08); no alerts.)_
+- [x] Tests for duplicate delivery, removed sender, revoked token and bad file (oversized or unsupported content).
 
 ## 3. Extraction and normalization
 
