@@ -903,3 +903,30 @@ label {
     flex-wrap: wrap;
   }
 }
+
+.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.link.danger {
+  color: #ab442a;
+}
+.merge-form .merge-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.merge-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 0.875rem;
+}
+.merge-preview {
+  font-weight: 600;
+}

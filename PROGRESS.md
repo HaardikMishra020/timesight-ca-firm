@@ -1,8 +1,86 @@
 # Progress and restart point
 
+## 8 December 2026: T13 merges and T14 email deletion
+
+T13 and T14 are built and tested against synthetic fixtures and the local object store only. The work is not committed yet.
+
+**Checks run on the working tree:**
+
+- `pnpm test:api` with `TEST_DATABASE_URL`: 201/201 pass in 25 suites (was 189 in 24). The run left the test database empty.
+- `pnpm build:api`, `pnpm build:web`, `pnpm lint` and `pnpm format:check` pass.
+- Migration 0009 is applied to `timesight_test` and `timesight_demo`.
+- Browser check on the local demo stack:
+  - Settings → Merge duplicates previewed "1 entries and 1 aliases will move", then merged "New Demo Client" into "Sharma & Sons".
+  - "Delete email" on a review card removed a synthetic sample email, and the queue emptied.
+  - The demo database keeps both changes.
+
+**Bug fixed on the way:** the API's CORS setup allowed only GET, HEAD and POST (the Fastify plugin default), so browsers blocked PUT, PATCH and DELETE. That included the existing settings save. `src/main.ts` now allows PUT, PATCH and DELETE as well.
+
+**T13: client and category merges** (`src/clients/merge.ts`, migration 0009):
+
+- `POST /reference/clients/:id/merge` and `POST /categories/:id/merge` take `{targetId, dryRun?}`. Admin only.
+- One transaction:
+  - Every entry of any status moves to the target, with its version bumped and an entry audit row (`client_merge` or `category_merge`).
+  - Client aliases move, and the duplicate's name becomes a target alias.
+  - For categories, learning examples move and example phrases are combined.
+  - The duplicate stays as an inactive record pointing at the target, so old IDs still resolve.
+  - Records merged into the duplicate earlier now point straight at the target, so chains never form.
+  - Entity audit rows `merge` and `merge_in` record IDs and counts only.
+- `dryRun` runs the merge, reports the counts and rolls back.
+- Errors: `SOURCE_MERGED`, `TARGET_MERGED`, `TARGET_INACTIVE`, `SAME_RECORD` and `NOT_FOUND`.
+- **Database guards:**
+  - Triggers refuse any new entry, alias or learning example that points at a merged client or category. They take a share lock, so an assignment racing a merge either waits and is repointed, or fails with 409 `CLIENT_MERGED`.
+  - A deferred constraint trigger refuses merge chains, and a CHECK refuses self-merges.
+- Review-queue candidates stored before a merge now show the surviving record, once.
+- Report totals do not change: the moved minutes now count under the target.
+
+**T14: email deletion** (`src/emails/delete-email.ts`, `src/storage/object-cleanup.ts`, migration 0009):
+
+- `DELETE /emails/:id` (Admin) removes in one transaction:
+  - The email and its entries, review reasons, runs, attachments, entry history, learning examples and correction links.
+  - Its raw MIME and attachment object keys are queued in `object_deletions` in that same transaction.
+- After COMMIT the objects are deleted at once.
+  - If the store fails, the response says `cleanup: "pending"` with counts, never a plain success.
+  - The worker retries with backoff (1 minute doubling to 6 hours, no give-up).
+  - `GET /emails/cleanup` shows what is still owed and the error codes.
+- **Totals:**
+  - Report totals drop by exactly the deleted confirmed minutes, because reports read live rows. There is no summary cache yet, so nothing else needs invalidating.
+  - If the deleted email corrected others, their superseded confirmed entries count again (audited `correction_restore`). Those emails are re-queued to rebuild their pending lines.
+- A `deleted_gmail_messages` tombstone (Gmail ID only) stops a rescan from importing the message again.
+- An email a worker is extracting right now (active lease) is refused with `EMAIL_BUSY`.
+- The audit row holds status, counts and minutes only: no subject, filenames or object keys.
+- Attachment objects replaced during reprocessing now go through the same durable queue instead of a best-effort delete.
+- **Web:** Settings has a "Merge duplicates" form (Admins only; preview, then merge). Review cards have "Delete email" with a confirmation.
+
+**Tests** (`test/merge-delete.int.spec.ts`, 11; `test/gmail-ingestion.int.spec.ts`, +1):
+
+- **Merges:**
+  - Repointing with totals unchanged, flattening, audit, and queue candidates.
+  - A later email with the merged spelling matching the survivor.
+  - Repeated, chained, self, inactive and non-Admin merges.
+  - Database guards.
+  - An assignment racing a merge.
+  - Rollback on failure.
+  - Category merge with learning examples and phrases.
+- **Deletion:**
+  - Full removal with exact totals and objects gone.
+  - A store outage reported as pending and then recovered.
+  - Deleting a correction email.
+  - Busy, missing and non-Admin cases.
+  - A rescan not re-importing a deleted message.
+
+**Still open after T13/T14:**
+
+- **Learned aliases** created by confirming entries from a deleted email are kept. They are Admin decisions, but their text came from that email.
+- **Synthetic emails:** a deleted correction cannot re-queue a synthetic original, so that original's pending lines are not rebuilt.
+- **No unmerge:** an undo is not built; the audit trail records what moved.
+- **Carried over:** client creation returns 500 on a duplicate, auto-confirmed rows are kept on reprocess, no real AI provider, no embeddings, sender spoofing, real samples and the day-first date assumption.
+
+**Next:** T15 (complete SQL reporting and the read-only reporting role), then T16 (AI connection management).
+
 ## 8 December 2026: T11 reprocessing and corrections, T12 review and admin APIs
 
-T11 and T12 are built and tested against synthetic fixtures and the recorded AI fake only. The work is not committed yet.
+T11 and T12 are built and tested against synthetic fixtures and the recorded AI fake only. Committed as `a75316f`.
 
 **Checks run on the working tree:**
 

@@ -25,6 +25,7 @@ import { parseTextBody } from '../extraction/text-parser';
 import { applyCorrections, linkSuccessors, supersedePending } from '../extraction/reprocess';
 import { PARSER_VERSIONS, type ExtractedLine } from '../extraction/types';
 import { EnvelopeError } from '../security/envelope';
+import { enqueueObjectDeletions, runObjectDeletions } from '../storage/object-cleanup';
 import { ObjectStore, StorageError, type StoredObject } from '../storage/object-store';
 import { insertEntries, resolveLineDate } from './persist-lines';
 
@@ -393,9 +394,11 @@ export class EmailProcessingService {
          WHERE id=$1`,
         [email.id, status, issues.length ? issues.join(',') : null, text.slice(0, BODY_TEXT_LIMIT) || null],
       );
+      // Objects replaced by a changed attachment are unreferenced once this commits: owe their deletion
+      // durably, then try it now. A store failure leaves them queued for the cleanup worker.
+      const cleanupIds = await enqueueObjectDeletions(client, state.replaced, 'attachment_replaced', email.id);
       await client.query('COMMIT');
-      // Objects replaced by a changed attachment are unreferenced only once the commit succeeds.
-      await Promise.all(state.replaced.map((key) => this.objects.delete(key).catch(() => undefined)));
+      await runObjectDeletions(this.pool, this.objects, { ids: cleanupIds }).catch(() => undefined);
       return {
         emailId: email.id,
         status,

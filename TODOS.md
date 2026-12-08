@@ -1,6 +1,6 @@
 # Project todos
 
-**Status (8 December 2026):** T01–T12 are built, with 189 tests passing; T11/T12 are not committed yet. T05–T12 are verified only with recorded Gmail and AI responses, synthetic fixtures and the local object store; live Google, KMS, a real AI provider, deployment storage and real timesheet samples are still needed. Evidence is in `PROGRESS.md`.
+**Status (8 December 2026):** T01–T14 are built, with 201 tests passing; T13/T14 are not committed yet. T05–T14 are verified only with recorded Gmail and AI responses, synthetic fixtures and the local object store; live Google, KMS, a real AI provider, deployment storage and real timesheet samples are still needed. Evidence is in `PROGRESS.md`.
 
 Each item is complete only when code, tests and documentation agree. See
 `PROGRESS.md` for current evidence and `docs/IMPLEMENTATION_TASKS.md` for
@@ -53,10 +53,10 @@ gates at the owner's request; the full PRD remains open.
 - [x] Review queue grouped by reason with source trace and suggestions.
 - [x] Admin accept/edit/discard/create-client/alias and bulk resolution. _(Client creation still returns 500 instead of 400/409 on a duplicate.)_
 - [x] Manual supersession of correction emails to protect totals. _(Subject hint is advisory only.)_
-- [ ] Client and category merges with repointing, no chains and audit.
+- [x] Client and category merges with repointing, no chains and audit. _(No unmerge.)_
 - [ ] Append-only entry/config/AI-key audit without secret payloads.
-- [ ] Delete one email and all derived content/object keys, with durable cleanup.
-- [ ] Authorization, transaction and deletion integration tests.
+- [x] Delete one email and all derived content/object keys, with durable cleanup. _(Learned aliases from its entries are kept.)_
+- [ ] Authorization, transaction and deletion integration tests. _(Partial: service-level Admin checks, rollback and deletion are covered; HTTP-level guard tests are not.)_
 
 ## 5. Reports and AI insights backend
 

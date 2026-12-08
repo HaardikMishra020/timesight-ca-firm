@@ -14,7 +14,13 @@ async function bootstrap() {
     logger: ['error', 'warn', 'log'],
   });
   await app.register(cookie);
-  app.enableCors({ origin: config.FRONTEND_ORIGIN, credentials: true });
+  // Fastify's CORS default allows only GET/HEAD/POST; the web app also saves settings (PUT),
+  // edits entries (PATCH) and deletes emails and aliases (DELETE).
+  app.enableCors({
+    origin: config.FRONTEND_ORIGIN,
+    credentials: true,
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
+  });
   app.enableShutdownHooks();
   const swagger = new DocumentBuilder().setTitle('Timesight API').setVersion('0.1.0').build();
   SwaggerModule.setup('/openapi', app, SwaggerModule.createDocument(app, swagger));

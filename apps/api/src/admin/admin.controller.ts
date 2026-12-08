@@ -17,6 +17,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import { RequireRole } from '../auth/auth.decorator';
 import { AuthenticatedRequest } from '../auth/auth.guard';
+import { mergeCategories, mergeClients, MergeError } from '../clients/merge';
 import { DatabaseService } from '../database/database.module';
 import { reprocessHttpError } from '../emails/emails.controller';
 import { layoutMappingSchema } from '../extraction/sheet-parser';
@@ -38,6 +39,11 @@ import {
 
 function adminHttpError(error: unknown): never {
   if (error instanceof ReviewError) reviewHttpError(error);
+  if (error instanceof MergeError) {
+    if (error.code === 'NOT_FOUND') throw new NotFoundException(error.code);
+    if (error.code === 'SAME_RECORD') throw new BadRequestException(error.code);
+    throw new ConflictException(error.code);
+  }
   if (!(error instanceof AdminError)) throw error;
   switch (error.code) {
     case 'NOT_FOUND':
@@ -64,6 +70,8 @@ const categorySchema = z
     sortOrder: z.number().int().min(0).max(100_000).optional(),
   })
   .strict();
+
+const mergeSchema = z.object({ targetId: z.uuid(), dryRun: z.boolean().default(false) }).strict();
 
 @ApiTags('admin')
 @Controller()
@@ -101,6 +109,34 @@ export class AdminController {
       raw,
     );
     return updateCategory(this.database.pool, request.user!.id, id, input).catch(adminHttpError);
+  }
+
+  @Post('categories/:id/merge')
+  @ApiOperation({
+    summary: 'Merge this category into another: entries and learning examples move; `dryRun` only counts',
+  })
+  async mergeCategory(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() raw: unknown,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    const input = parseInput(mergeSchema, raw);
+    return mergeCategories(this.database.pool, request.user!.id, id, input.targetId, input.dryRun).catch(
+      adminHttpError,
+    );
+  }
+
+  @Post('reference/clients/:id/merge')
+  @ApiOperation({
+    summary: 'Merge this duplicate client into another: entries and aliases move; `dryRun` only counts',
+  })
+  async mergeClient(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() raw: unknown,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    const input = parseInput(mergeSchema, raw);
+    return mergeClients(this.database.pool, request.user!.id, id, input.targetId, input.dryRun).catch(adminHttpError);
   }
 
   @Get('reference/clients/:id/aliases')

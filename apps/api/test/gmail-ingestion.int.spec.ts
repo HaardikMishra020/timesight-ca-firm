@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { Pool } from 'pg';
 import { DatabaseService } from '../src/database/database.module';
+import { deleteEmail } from '../src/emails/delete-email';
 import { GmailApiError } from '../src/gmail/gmail-api';
 import { GmailConnectionService } from '../src/gmail/gmail-connection.service';
 import { GmailSyncService, MAX_JOB_ATTEMPTS } from '../src/gmail/gmail-sync.service';
@@ -107,6 +108,11 @@ integration('Gmail connection, discovery and worker on PostgreSQL (recorded resp
     if (pool) {
       await pool.query('DELETE FROM emails WHERE employee_id = ANY($1::uuid[])', [[ids.employee, ids.removed]]);
       await pool.query('DELETE FROM gmail_message_jobs');
+      await pool.query('DELETE FROM deleted_gmail_messages WHERE deleted_by_id=$1', [ids.admin]);
+      await pool.query(
+        "DELETE FROM object_deletions WHERE reason='email_deleted' AND email_id NOT IN (SELECT id FROM emails)",
+      );
+      await pool.query("DELETE FROM entity_audit_log WHERE entity_type='email' AND changed_by_id=$1", [ids.admin]);
       await pool.query("DELETE FROM entity_audit_log WHERE entity_type='gmail_connection'");
       await pool.query('DELETE FROM gmail_connections');
       await pool.query('DELETE FROM employees WHERE id = ANY($1::uuid[])', [[ids.employee, ids.removed]]);
@@ -361,6 +367,23 @@ integration('Gmail connection, discovery and worker on PostgreSQL (recorded resp
     );
     expect(health.emails.queued).toBeGreaterThanOrEqual(6);
     expect(JSON.stringify(health)).not.toMatch(/m\d|example\.test|gone/);
+  });
+
+  test('a deleted email is never imported again by a rescan', async () => {
+    const email = await pool.query<{ id: string; raw_object_key: string }>(
+      "SELECT id,raw_object_key FROM emails WHERE gmail_message_id='m4'",
+    );
+    const before = await objectFiles();
+    const result = await deleteEmail(pool, store, ids.admin, email.rows[0]!.id);
+    expect(result).toMatchObject({ deleted: true, cleanup: 'complete', objects: { total: 1, deleted: 1, pending: 0 } });
+    expect(await objectFiles()).toHaveLength(before.length - 1);
+    gmail.calls = [];
+    await pool.query("UPDATE gmail_message_jobs SET state='ready',available_at=now() WHERE gmail_message_id='m4'");
+    expect(await drain()).toBe(1);
+    expect(gmail.calls.filter((call) => call.startsWith('raw:'))).toEqual([]);
+    expect((await pool.query("SELECT 1 FROM emails WHERE gmail_message_id='m4'")).rowCount).toBe(0);
+    expect(await job('m4')).toMatchObject({ state: 'done' });
+    expect(await objectFiles()).toHaveLength(before.length - 1);
   });
 
   test('disconnect wipes and revokes the token, keeps the cursor, and audits', async () => {

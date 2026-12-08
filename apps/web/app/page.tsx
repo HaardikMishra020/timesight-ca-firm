@@ -169,6 +169,18 @@ export default function Page() {
       setBusy(false);
     }
   }
+  /** Deletes the source email and everything derived from it; returns a note if cleanup is still running. */
+  async function deleteEmail(emailId: string) {
+    const result = await api<{ cleanup: 'complete' | 'pending'; minutesRemoved: { confirmed: number } }>(
+      `/emails/${emailId}`,
+      { method: 'DELETE' },
+    );
+    await load();
+    return result.cleanup === 'pending'
+      ? 'Email deleted. Stored files are still being removed and will be retried automatically.'
+      : '';
+  }
+
   async function createClient(name: string) {
     const created = await api<Named>('/reference/clients', { method: 'POST', body: JSON.stringify({ name }) });
     await load();
@@ -426,6 +438,7 @@ export default function Page() {
                       refs={refs}
                       act={reviewAction}
                       createClient={createClient}
+                      deleteEmail={deleteEmail}
                     />
                   ))}
                   {queue.nextCursor && (
@@ -457,6 +470,21 @@ export default function Page() {
                   save={async (patch) => {
                     await api('/settings/firm', { method: 'PUT', body: JSON.stringify(patch) });
                     await load();
+                  }}
+                />
+              )}
+              {user.roles.includes('admin') && (
+                <MergeForm
+                  refs={refs}
+                  merge={async (kind, sourceId, targetId, dryRun) => {
+                    const path =
+                      kind === 'client' ? `/reference/clients/${sourceId}/merge` : `/categories/${sourceId}/merge`;
+                    const result = await api<MergeResult>(path, {
+                      method: 'POST',
+                      body: JSON.stringify({ targetId, dryRun }),
+                    });
+                    if (!dryRun) await load();
+                    return result;
                   }}
                 />
               )}
@@ -547,11 +575,13 @@ function ReviewCard({
   refs,
   act,
   createClient,
+  deleteEmail,
 }: {
   entry: Review;
   refs: Refs;
   act: ReviewAct;
   createClient: (name: string) => Promise<string>;
+  deleteEmail: (emailId: string) => Promise<string>;
 }) {
   const { suggestion } = entry;
   const [clientId, setClientId] = useState(suggestion.clientId ?? '');
@@ -613,7 +643,25 @@ function ReviewCard({
               rel="noreferrer"
             >
               Open email
-            </a>
+            </a>{' '}
+            ·{' '}
+            <button
+              className="link danger"
+              disabled={busy}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    'Delete this email and every entry, review and file derived from it? Report totals change at once. This cannot be undone.',
+                  )
+                )
+                  void run(async () => {
+                    const note = await deleteEmail(entry.source.emailId);
+                    if (note) window.alert(note);
+                  });
+              }}
+            >
+              Delete email
+            </button>
           </p>
         </div>
         <div className="reasons">
@@ -782,5 +830,122 @@ function SettingsForm({ settings, save }: { settings: Settings; save: (patch: ob
         <span role="status">{message}</span>
       </div>
     </form>
+  );
+}
+
+type MergeKind = 'client' | 'category';
+type MergeResult = { entries: Record<string, number>; moved: number; flattened: number; dryRun: boolean };
+
+/** Admin merge of a duplicate client or category into the record to keep; previews counts first. */
+function MergeForm({
+  refs,
+  merge,
+}: {
+  refs: Refs;
+  merge: (kind: MergeKind, sourceId: string, targetId: string, dryRun: boolean) => Promise<MergeResult>;
+}) {
+  const [kind, setKind] = useState<MergeKind>('client');
+  const [sourceId, setSourceId] = useState('');
+  const [targetId, setTargetId] = useState('');
+  const [preview, setPreview] = useState<MergeResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const options = kind === 'client' ? refs.clients : refs.categories;
+  const entryCount = (result: MergeResult) => Object.values(result.entries).reduce((sum, n) => sum + n, 0);
+  const movedLabel = kind === 'client' ? 'aliases' : 'learned examples';
+  async function run(dryRun: boolean) {
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await merge(kind, sourceId, targetId, dryRun);
+      if (dryRun) setPreview(result);
+      else {
+        setPreview(null);
+        setSourceId('');
+        setTargetId('');
+        setMessage(`Merged: ${entryCount(result)} entries and ${result.moved} ${movedLabel} moved.`);
+      }
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : 'Merge failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+  const reset = () => {
+    setPreview(null);
+    setMessage('');
+  };
+  return (
+    <section className="section merge-form">
+      <h2>Merge duplicates</h2>
+      <p>Entries, report totals and future matches move to the record you keep. The duplicate stays as history.</p>
+      <div className="merge-fields">
+        <label>
+          Type
+          <select
+            value={kind}
+            onChange={(e) => {
+              setKind(e.target.value as MergeKind);
+              setSourceId('');
+              setTargetId('');
+              reset();
+            }}
+          >
+            <option value="client">Client</option>
+            <option value="category">Category</option>
+          </select>
+        </label>
+        <label>
+          Duplicate
+          <select
+            value={sourceId}
+            onChange={(e) => {
+              setSourceId(e.target.value);
+              reset();
+            }}
+          >
+            <option value="">Choose</option>
+            {options.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Keep
+          <select
+            value={targetId}
+            onChange={(e) => {
+              setTargetId(e.target.value);
+              reset();
+            }}
+          >
+            <option value="">Choose</option>
+            {options
+              .filter((x) => x.id !== sourceId)
+              .map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                </option>
+              ))}
+          </select>
+        </label>
+      </div>
+      {preview && (
+        <p className="merge-preview">
+          {entryCount(preview)} entries and {preview.moved} {movedLabel} will move. This cannot be undone.
+        </p>
+      )}
+      {message && <p role="status">{message}</p>}
+      <div className="review-actions">
+        <button className="button outline" disabled={busy || !sourceId || !targetId} onClick={() => void run(true)}>
+          Preview merge
+        </button>
+        <button className="button primary" disabled={busy || !preview} onClick={() => void run(false)}>
+          Merge
+        </button>
+      </div>
+    </section>
   );
 }

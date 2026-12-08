@@ -137,13 +137,20 @@ export async function listReviewQueue(pool: Pool, query: QueueQuery) {
       },
       reasons: row.reasons.map((reason) => ({
         code: reason.code,
-        clientCandidates: ((reason.details?.clientCandidates as Array<{ clientId: string; score: number }>) ?? []).map(
-          (candidate) => ({ ...candidate, name: names.clients.get(candidate.clientId) ?? null }),
+        clientCandidates: liveCandidates(
+          ((reason.details?.clientCandidates as Array<{ clientId: string; score: number }>) ?? []).map((candidate) => {
+            const live = names.clients.get(candidate.clientId);
+            return { clientId: live?.id ?? candidate.clientId, score: candidate.score, name: live?.name ?? null };
+          }),
+          (candidate) => candidate.clientId,
         ),
-        categoryCandidates: ((reason.details?.categoryCandidates as string[]) ?? []).map((id) => ({
-          categoryId: id,
-          name: names.categories.get(id) ?? null,
-        })),
+        categoryCandidates: liveCandidates(
+          ((reason.details?.categoryCandidates as string[]) ?? []).map((id) => {
+            const live = names.categories.get(id);
+            return { categoryId: live?.id ?? id, name: live?.name ?? null };
+          }),
+          (candidate) => candidate.categoryId,
+        ),
       })),
       sameNamePending: row.client_name_raw ? (sameName.get(normalizeClientName(row.client_name_raw)) ?? 1) - 1 : 0,
       source: {
@@ -162,6 +169,18 @@ export async function listReviewQueue(pool: Pool, query: QueueQuery) {
   };
 }
 
+type LiveRow = { stored_id: string; id: string; name: string };
+
+/** Drops inactive candidates and the duplicates left when two candidates were merged. */
+function liveCandidates<T extends { name: string | null }>(candidates: T[], key: (candidate: T) => string) {
+  const seen = new Set<string>();
+  return candidates.filter((candidate) => {
+    if (candidate.name === null || seen.has(key(candidate))) return false;
+    seen.add(key(candidate));
+    return true;
+  });
+}
+
 async function candidateNames(pool: Pool, rows: Row[]) {
   const clientIds = new Set<string>();
   const categoryIds = new Set<string>();
@@ -173,23 +192,28 @@ async function candidateNames(pool: Pool, rows: Row[]) {
       for (const id of (reason.details?.categoryCandidates as string[]) ?? []) categoryIds.add(id);
     }
   }
+  // A candidate stored before a merge resolves to the surviving record (merges never chain).
   const [clients, categories] = await Promise.all([
     clientIds.size
-      ? pool.query<{ id: string; name: string }>(
-          'SELECT id,canonical_name AS name FROM clients WHERE id = ANY($1::uuid[]) AND active AND merged_into_id IS NULL',
+      ? pool.query<LiveRow>(
+          `SELECT c.id AS stored_id,live.id,live.canonical_name AS name FROM clients c
+           JOIN clients live ON live.id=COALESCE(c.merged_into_id,c.id)
+           WHERE c.id = ANY($1::uuid[]) AND live.active AND live.merged_into_id IS NULL`,
           [[...clientIds]],
         )
-      : { rows: [] },
+      : { rows: [] as LiveRow[] },
     categoryIds.size
-      ? pool.query<{ id: string; name: string }>(
-          'SELECT id,name FROM categories WHERE id = ANY($1::uuid[]) AND active AND merged_into_id IS NULL',
+      ? pool.query<LiveRow>(
+          `SELECT c.id AS stored_id,live.id,live.name FROM categories c
+           JOIN categories live ON live.id=COALESCE(c.merged_into_id,c.id)
+           WHERE c.id = ANY($1::uuid[]) AND live.active AND live.merged_into_id IS NULL`,
           [[...categoryIds]],
         )
-      : { rows: [] },
+      : { rows: [] as LiveRow[] },
   ]);
   return {
-    clients: new Map(clients.rows.map((row) => [row.id, row.name])),
-    categories: new Map(categories.rows.map((row) => [row.id, row.name])),
+    clients: new Map(clients.rows.map((row) => [row.stored_id, { id: row.id, name: row.name }])),
+    categories: new Map(categories.rows.map((row) => [row.stored_id, { id: row.id, name: row.name }])),
   };
 }
 

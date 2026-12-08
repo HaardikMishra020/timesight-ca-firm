@@ -222,6 +222,11 @@ export class GmailSyncService {
         )
       : undefined;
     if (!employee?.rows[0]) return; // Not an active employee: store nothing about the message.
+    const tombstone = await this.database.pool.query(
+      'SELECT 1 FROM deleted_gmail_messages WHERE gmail_connection_id=$1 AND gmail_message_id=$2',
+      [connection.id, job.gmail_message_id],
+    );
+    if (tombstone.rowCount) return; // An Admin deleted this email; a rescan must not bring it back.
     const sent = new Date(Number(meta.internalDate));
     if (!meta.internalDate || Number.isNaN(sent.getTime())) throw new JobFailure('GMAIL_DATE_INVALID');
     const raw = await this.api.messageRaw(token, job.gmail_message_id);
@@ -231,7 +236,8 @@ export class GmailSyncService {
     const inserted = await this.database.pool.query(
       `INSERT INTO emails(id,gmail_connection_id,gmail_message_id,employee_id,sent_at,subject,body_text,
          raw_object_key,raw_sha256,raw_size_bytes,status)
-       VALUES ($1,$2,$3,$4,$5,$6,NULL,$7,$8,$9,'queued')
+       SELECT $1,$2,$3,$4,$5,$6,NULL,$7,$8,$9,'queued'
+       WHERE NOT EXISTS (SELECT 1 FROM deleted_gmail_messages d WHERE d.gmail_connection_id=$2::uuid AND d.gmail_message_id=$3::text)
        ON CONFLICT(gmail_connection_id,gmail_message_id) DO NOTHING RETURNING id`,
       [
         randomUUID(),

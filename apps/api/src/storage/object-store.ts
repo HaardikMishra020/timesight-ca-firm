@@ -33,6 +33,9 @@ export const STORAGE_LIMITS: Record<string, number> = {
 
 const KEY_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/** True for keys this store issued; synthetic fixture keys such as `synthetic://...` are not objects. */
+export const isObjectKey = (key: string) => KEY_PATTERN.test(key);
+
 /**
  * Storage for raw Gmail MIME and attachments. Implementations must encrypt at rest, validate
  * keys, and raise {@link StorageError} codes only. The deployment store (for example S3 or GCS)

@@ -48,6 +48,9 @@ export function reviewHttpError(error: unknown): never {
   if (error instanceof BulkReviewError) {
     throw new UnprocessableEntityException({ code: 'BULK_REJECTED', failures: error.failures });
   }
+  // The database refused a reference to a record merged while this request was in flight.
+  const raced = mergedReference(error);
+  if (raced) throw new ConflictException({ code: raced, message: 'Record was merged; reload and try again' });
   if (!(error instanceof ReviewError)) throw error;
   const body = { code: error.code, message: error.message };
   switch (error.code) {
@@ -214,4 +217,15 @@ export class EntriesController {
     );
     return result.rows;
   }
+}
+
+const MERGED_CODES: Record<string, string> = {
+  TS_CLIENT_MERGED: 'CLIENT_MERGED',
+  TS_CATEGORY_MERGED: 'CATEGORY_MERGED',
+};
+
+export function mergedReference(error: unknown): string | null {
+  if (!error || typeof error !== 'object' || !('code' in error) || error.code !== '23514') return null;
+  const message = 'message' in error && typeof error.message === 'string' ? error.message : '';
+  return MERGED_CODES[message] ?? null;
 }

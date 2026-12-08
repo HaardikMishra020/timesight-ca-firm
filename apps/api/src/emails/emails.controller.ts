@@ -3,6 +3,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   NotFoundException,
@@ -19,6 +20,10 @@ import { AuthenticatedRequest } from '../auth/auth.guard';
 import { DatabaseService } from '../database/database.module';
 import { emailsWithPendingEntries, recordCorrection, ReprocessError, requestReprocess } from '../extraction/reprocess';
 import { parseInput } from '../http/parse';
+import { ReviewError } from '../review/review-actions';
+import { cleanupStatus } from '../storage/object-cleanup';
+import { ObjectStore } from '../storage/object-store';
+import { deleteEmail, DeleteEmailError } from './delete-email';
 
 /** Maps domain codes to HTTP errors; messages are codes, never content. */
 export function reprocessHttpError(error: unknown): never {
@@ -38,6 +43,13 @@ export function reprocessHttpError(error: unknown): never {
   }
 }
 
+function deleteHttpError(error: unknown): never {
+  if (error instanceof ReviewError && error.code === 'ADMIN_REQUIRED') throw new ForbiddenException(error.message);
+  if (!(error instanceof DeleteEmailError)) throw error;
+  if (error.code === 'EMAIL_NOT_FOUND') throw new NotFoundException(error.code);
+  throw new ConflictException(error.code);
+}
+
 const listSchema = z
   .object({
     status: z.enum(['queued', 'processed', 'partial', 'failed', 'ignored']).optional(),
@@ -54,7 +66,10 @@ const listSchema = z
 @Controller('emails')
 @RequireRole('admin')
 export class EmailsController {
-  constructor(private readonly database: DatabaseService) {}
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly objects: ObjectStore,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'Emails by status, newest first, with codes explaining partial or failed outcomes' })
@@ -71,6 +86,12 @@ export class EmailsController {
     );
     const items = result.rows as Array<{ sentAt: Date }>;
     return { items, nextBefore: items.length === query.limit ? items.at(-1)!.sentAt : null };
+  }
+
+  @Get('cleanup')
+  @ApiOperation({ summary: 'Object-store deletions still owed after email deletion, with error codes' })
+  cleanup() {
+    return cleanupStatus(this.database.pool);
   }
 
   @Get(':id')
@@ -117,6 +138,15 @@ export class EmailsController {
         entries.rows.map((row: { status: string; count: number }) => [row.status, row.count]),
       ),
     };
+  }
+
+  @Delete(':id')
+  @ApiOperation({
+    summary:
+      'Delete one email and all derived content; totals change at once. `cleanup: pending` means stored objects are still being removed',
+  })
+  async remove(@Param('id', new ParseUUIDPipe()) id: string, @Req() request: AuthenticatedRequest) {
+    return deleteEmail(this.database.pool, this.objects, request.user!.id, id).catch(deleteHttpError);
   }
 
   @Post(':id/reprocess')
