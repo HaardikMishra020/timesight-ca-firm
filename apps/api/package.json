@@ -5,6 +5,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "start": "node --env-file-if-exists=.env dist/main.js",
+    "worker": "node --env-file-if-exists=.env dist/worker.js",
     "dev": "node --env-file-if-exists=.env node_modules/@nestjs/cli/bin/nest.js start --watch",
     "test": "jest --runInBand",
     "lint": "eslint src test",
@@ -23,15 +24,18 @@
     "drizzle-orm": "^0.44.0",
     "fastify": "^5.12.8",
     "google-auth-library": "^11.3.4",
+    "mailparser": "^3.15.2",
     "pg": "^8.0.0",
     "reflect-metadata": "^0.2.0",
     "rxjs": "^7.0.0",
+    "xlsx": "0.18.5",
     "zod": "^4.0.0"
   },
   "devDependencies": {
     "@nestjs/cli": "^11.0.0",
     "@nestjs/testing": "^11.0.0",
     "@types/jest": "^29.0.0",
+    "@types/mailparser": "^3.10.0",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.0.0",
     "drizzle-kit": "^0.31.0",

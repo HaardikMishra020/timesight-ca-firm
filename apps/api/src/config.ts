@@ -12,7 +12,11 @@ const configSchema = z.object({
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   GOOGLE_REDIRECT_URI: z.url().optional(),
+  GOOGLE_GMAIL_REDIRECT_URI: z.url().optional(),
   SESSION_SECRET: z.string().min(32).optional(),
+  ACTIVE_KEY_ID: z.string().optional(),
+  ENCRYPTION_KEYS_JSON: z.string().optional(),
+  OBJECT_STORE_DIR: z.string().optional(),
 });
 
 export type AppConfig = z.infer<typeof configSchema>;
@@ -38,6 +42,12 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): AppCon
     (!config.GOOGLE_CLIENT_ID || !config.GOOGLE_CLIENT_SECRET || !config.GOOGLE_REDIRECT_URI || !config.SESSION_SECRET)
   ) {
     throw new Error('Google OAuth and session credentials are required in production');
+  }
+  if (config.NODE_ENV === 'production' && (!config.ACTIVE_KEY_ID || !config.ENCRYPTION_KEYS_JSON)) {
+    throw new Error('Encryption key configuration is required in production');
+  }
+  if (config.NODE_ENV === 'production' && !config.OBJECT_STORE_DIR) {
+    throw new Error('Object storage is required in production');
   }
   return config;
 }

@@ -9,4 +9,5 @@ coverage/
 .DS_Store
 .turbo/
 tmp/
+apps/api/objects/
 

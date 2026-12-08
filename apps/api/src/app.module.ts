@@ -7,9 +7,21 @@ import { ReviewModule } from './review/review.module';
 import { SettingsModule } from './settings/settings.module';
 import { ReferenceController } from './reference.controller';
 import { DemoController } from './demo.controller';
+import { SecurityModule } from './security/security.module';
+import { GmailModule } from './gmail/gmail.module';
+import { StorageModule } from './storage/storage.module';
 
 @Module({
-  imports: [DatabaseModule, AuthModule, ReportsModule, ReviewModule, SettingsModule],
+  imports: [
+    DatabaseModule,
+    SecurityModule,
+    StorageModule,
+    AuthModule,
+    GmailModule,
+    ReportsModule,
+    ReviewModule,
+    SettingsModule,
+  ],
   controllers: [HealthController, ReferenceController, DemoController],
 })
 export class AppModule {}
