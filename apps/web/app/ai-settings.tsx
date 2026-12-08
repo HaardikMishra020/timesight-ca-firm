@@ -35,7 +35,6 @@ type AiConfig = {
   routes: Route[];
   tasks: string[];
 };
-type Price = { providerType: string; model: string; inputUsdPerMillion: number; outputUsdPerMillion: number };
 type Usage = {
   task: string;
   providerType: string;
@@ -88,8 +87,6 @@ const ERRORS: Record<string, string> = {
   ENCRYPTION_NOT_CONFIGURED: 'Server encryption keys are not configured, so keys cannot be stored',
 };
 export const errorText = (code: string | null) => (code ? (ERRORS[code] ?? code.replaceAll('_', ' ')) : '');
-const usd = (value: number | null) =>
-  value === null ? '–' : `$${value.toLocaleString('en-US', { maximumFractionDigits: 2, minimumFractionDigits: 2 })}`;
 const taskLabel = (task: string) => task.replaceAll('_', ' ');
 
 /** Shown to Admins on every page while AI work is paused, over budget or a routed key is broken. */
@@ -124,7 +121,6 @@ export function AiSettings({ onChange }: { onChange: () => void }) {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [config, setConfig] = useState<AiConfig | null>(null);
-  const [prices, setPrices] = useState<Price[]>([]);
   const [usage, setUsage] = useState<Usage[]>([]);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -139,17 +135,15 @@ export function AiSettings({ onChange }: { onChange: () => void }) {
       from: isoDate(new Date(now.getFullYear(), now.getMonth(), 1)),
       toExclusive: isoDate(new Date(now.getFullYear(), now.getMonth() + 1, 1)),
     });
-    const [p, c, s, pr, u] = await Promise.all([
+    const [p, c, s, u] = await Promise.all([
       api<Provider[]>('/ai/providers'),
       api<Connection[]>('/ai/connections'),
       api<AiConfig>('/ai/settings'),
-      api<Price[]>('/ai/prices'),
       api<Usage[]>(`/ai/usage?${range.toString()}`),
     ]);
     setProviders(p);
     setConnections(c);
     setConfig(s);
-    setPrices(pr);
     setUsage(u);
   }, []);
   useEffect(() => {
@@ -241,7 +235,7 @@ export function AiSettings({ onChange }: { onChange: () => void }) {
           save={(body) =>
             run(async () => {
               await api('/ai/settings', { method: 'PUT', body: JSON.stringify(body) });
-              return 'Routing and budget saved.';
+              return 'Routing saved.';
             })
           }
           saveRoute={(task, body) =>
@@ -254,23 +248,6 @@ export function AiSettings({ onChange }: { onChange: () => void }) {
         />
       )}
 
-      <Prices
-        prices={prices}
-        busy={busy}
-        save={(body) =>
-          run(async () => {
-            await api('/ai/prices', { method: 'PUT', body: JSON.stringify(body) });
-          })
-        }
-        remove={(price) =>
-          run(async () => {
-            await api(`/ai/prices/${encodeURIComponent(price.providerType)}/${encodeURIComponent(price.model)}`, {
-              method: 'DELETE',
-            });
-          })
-        }
-      />
-
       <h3>Usage this month</h3>
       {usage.length ? (
         <table className="ai-usage">
@@ -282,7 +259,6 @@ export function AiSettings({ onChange }: { onChange: () => void }) {
               <th>Calls</th>
               <th>Failed</th>
               <th>Tokens in / out</th>
-              <th>Est. cost</th>
             </tr>
           </thead>
           <tbody>
@@ -295,10 +271,6 @@ export function AiSettings({ onChange }: { onChange: () => void }) {
                 <td>{row.failed}</td>
                 <td>
                   {row.inputTokens.toLocaleString()} / {row.outputTokens.toLocaleString()}
-                </td>
-                <td>
-                  {usd(row.estimatedCostUsd)}
-                  {row.unpricedCalls > 0 && <small> ({row.unpricedCalls} unpriced)</small>}
                 </td>
               </tr>
             ))}
@@ -488,10 +460,6 @@ function Routing({
   const [mode, setMode] = useState(config.routingMode);
   const [single, setSingle] = useState(config.singleConnectionId ?? '');
   const [singleModel, setSingleModel] = useState(config.singleModel ?? '');
-  const [daily, setDaily] = useState(config.budgetDailyUsd?.toString() ?? '');
-  const [monthly, setMonthly] = useState(config.budgetMonthlyUsd?.toString() ?? '');
-  const [hardStop, setHardStop] = useState(config.hardStop);
-  const money = (value: string) => (value === '' ? null : Number(value));
   return (
     <>
       <form
@@ -502,13 +470,14 @@ function Routing({
             routingMode: mode,
             singleConnectionId: mode === 'single' && single ? single : null,
             singleModel: mode === 'single' && singleModel ? singleModel : null,
-            budgetDailyUsd: money(daily),
-            budgetMonthlyUsd: money(monthly),
-            hardStop,
+            // Budgets are not shown in this screen; stored values are passed through unchanged.
+            budgetDailyUsd: config.budgetDailyUsd,
+            budgetMonthlyUsd: config.budgetMonthlyUsd,
+            hardStop: config.hardStop,
           });
         }}
       >
-        <h3>Routing and budget</h3>
+        <h3>Routing</h3>
         <div className="segment" role="radiogroup" aria-label="Routing mode">
           {(
             [
@@ -548,21 +517,9 @@ function Routing({
               </label>
             </>
           )}
-          <label>
-            Daily budget (USD)
-            <input type="number" min="0" step="0.01" value={daily} onChange={(e) => setDaily(e.target.value)} />
-          </label>
-          <label>
-            Monthly budget (USD)
-            <input type="number" min="0" step="0.01" value={monthly} onChange={(e) => setMonthly(e.target.value)} />
-          </label>
-          <label className="check">
-            <input type="checkbox" checked={hardStop} onChange={(e) => setHardStop(e.target.checked)} />
-            Stop AI work when the budget is used up (emails wait instead of failing)
-          </label>
         </div>
         <button className="button primary" disabled={busy}>
-          Save routing and budget
+          Save routing
         </button>
       </form>
       {mode === 'per_task' && config.routingMode === 'per_task' && (
@@ -662,88 +619,5 @@ function RouteForm({
         </button>
       )}
     </form>
-  );
-}
-
-function Prices({
-  prices,
-  busy,
-  save,
-  remove,
-}: {
-  prices: Price[];
-  busy: boolean;
-  save: (body: Price) => Promise<void>;
-  remove: (price: Price) => Promise<void>;
-}) {
-  const [draft, setDraft] = useState({ providerType: '', model: '', input: '', output: '' });
-  return (
-    <div className="ai-form">
-      <h3>Model prices</h3>
-      <p className="hint">Used to estimate cost when the provider does not report it. Prices are per million tokens.</p>
-      {prices.map((p) => (
-        <div className="ai-price" key={`${p.providerType}/${p.model}`}>
-          <span>
-            {p.providerType} · {p.model}
-          </span>
-          <span>
-            in {usd(p.inputUsdPerMillion)} · out {usd(p.outputUsdPerMillion)}
-          </span>
-          <button className="link danger" disabled={busy} onClick={() => void remove(p)}>
-            Remove
-          </button>
-        </div>
-      ))}
-      <form
-        className="ai-route"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save({
-            providerType: draft.providerType,
-            model: draft.model,
-            inputUsdPerMillion: Number(draft.input),
-            outputUsdPerMillion: Number(draft.output),
-          }).then(() => setDraft({ providerType: '', model: '', input: '', output: '' }));
-        }}
-      >
-        <input
-          aria-label="Price provider"
-          placeholder="Provider"
-          value={draft.providerType}
-          onChange={(e) => setDraft({ ...draft, providerType: e.target.value })}
-          required
-        />
-        <input
-          aria-label="Price model"
-          placeholder="Model"
-          value={draft.model}
-          onChange={(e) => setDraft({ ...draft, model: e.target.value })}
-          required
-        />
-        <input
-          aria-label="Input price per million"
-          type="number"
-          min="0"
-          step="0.0001"
-          placeholder="Input $/M"
-          value={draft.input}
-          onChange={(e) => setDraft({ ...draft, input: e.target.value })}
-          required
-        />
-        <input
-          aria-label="Output price per million"
-          type="number"
-          min="0"
-          step="0.0001"
-          placeholder="Output $/M"
-          value={draft.output}
-          onChange={(e) => setDraft({ ...draft, output: e.target.value })}
-          required
-        />
-        <button className="button outline" disabled={busy}>
-          Save price
-        </button>
-      </form>
-    </div>
   );
 }

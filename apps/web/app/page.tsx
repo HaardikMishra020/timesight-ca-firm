@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { AiBanner, AiSettings, type AiStatus } from './ai-settings';
+import { CategoriesForm } from './categories';
 import { EmployeesForm } from './employees';
 import { AskPanel, SummaryPanel } from './insights';
 import { API, api, failure, hours, isoDate } from './lib';
@@ -320,6 +321,20 @@ export default function Page() {
     const created = await api<Named>('/reference/clients', { method: 'POST', body: JSON.stringify({ name }) });
     await load();
     return created.id;
+  }
+
+  async function createCategory(name: string, description: string) {
+    try {
+      const created = await api<Named>('/categories', {
+        method: 'POST',
+        body: JSON.stringify({ name, description: description || name, examplePhrases: [] }),
+      });
+      await load();
+      return created.id;
+    } catch (cause) {
+      const code = failure(cause, 'Could not create the category');
+      throw new Error(code === 'NAME_TAKEN' ? 'A category with this name already exists.' : code);
+    }
   }
 
   if (checking)
@@ -792,6 +807,7 @@ export default function Page() {
                       refs={refs}
                       act={reviewAction}
                       createClient={createClient}
+                      createCategory={createCategory}
                       deleteEmail={deleteEmail}
                     />
                   ))}
@@ -828,6 +844,7 @@ export default function Page() {
                 />
               )}
               {admin && <EmployeesForm onChange={() => void load()} />}
+              {admin && <CategoriesForm onChange={() => void load()} />}
               {user.roles.includes('admin') && (
                 <MergeForm
                   refs={refs}
@@ -973,12 +990,14 @@ function ReviewCard({
   refs,
   act,
   createClient,
+  createCategory,
   deleteEmail,
 }: {
   entry: Review;
   refs: Refs;
   act: ReviewAct;
   createClient: (name: string) => Promise<string>;
+  createCategory: (name: string, description: string) => Promise<string>;
   deleteEmail: (emailId: string) => Promise<string>;
 }) {
   const { suggestion } = entry;
@@ -991,6 +1010,9 @@ function ReviewCard({
   const [error, setError] = useState('');
   const [showCreate, setShowCreate] = useState(false);
   const [clientName, setClientName] = useState(entry.clientNameRaw ?? '');
+  const [showCategory, setShowCategory] = useState(false);
+  const [categoryName, setCategoryName] = useState('');
+  const [categoryDescription, setCategoryDescription] = useState(entry.description.slice(0, 500));
   const complete = Boolean(suggestion.clientId && suggestion.categoryId && suggestion.minutes && suggestion.workDate);
   const candidates = entry.reasons.flatMap((reason) => reason.clientCandidates).filter((c) => c.name);
   async function run(work: () => Promise<void>) {
@@ -1021,6 +1043,12 @@ function ReviewCard({
     run(async () => {
       setClientId(await createClient(clientName));
       setShowCreate(false);
+    });
+  const addCategory = () =>
+    run(async () => {
+      setCategoryId(await createCategory(categoryName.trim(), categoryDescription.trim()));
+      setShowCategory(false);
+      setCategoryName('');
     });
   return (
     <article className="review-card">
@@ -1137,6 +1165,36 @@ function ReviewCard({
             />
             <button className="button outline" disabled={busy || !clientName.trim()} onClick={() => void addClient()}>
               Add client
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="client-create">
+        <button onClick={() => setShowCategory(!showCategory)}>
+          {showCategory ? 'Cancel new category' : 'Create new category'}
+        </button>
+        {showCategory && (
+          <div>
+            <input
+              aria-label="New category name"
+              placeholder="Category name"
+              value={categoryName}
+              onChange={(e) => setCategoryName(e.target.value)}
+              maxLength={120}
+            />
+            <input
+              aria-label="New category description"
+              placeholder="Description (optional)"
+              value={categoryDescription}
+              onChange={(e) => setCategoryDescription(e.target.value)}
+              maxLength={500}
+            />
+            <button
+              className="button outline"
+              disabled={busy || !categoryName.trim()}
+              onClick={() => void addCategory()}
+            >
+              Add category
             </button>
           </div>
         )}

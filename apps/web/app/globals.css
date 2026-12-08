@@ -1545,6 +1545,105 @@ label.inline {
 .employee-edit .review-actions {
   margin: 0;
 }
+/* Compact Settings lists (employees, categories). */
+.managed-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+.managed-head h2 small {
+  margin-left: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.managed-head p {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.managed-add {
+  margin-top: 14px;
+  padding: 12px;
+  background: var(--bg);
+  border-radius: 8px;
+}
+.managed-tools {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 14px 0 6px;
+  font-size: 12px;
+}
+.managed-tools label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.managed-tools input[type='search'] {
+  flex: 0 1 260px;
+  min-width: 0;
+}
+.managed-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 320px;
+  overflow-y: auto;
+  border-top: 1px solid #e6eeea;
+}
+.managed-list > li {
+  border-bottom: 1px solid #eef3f0;
+  padding: 7px 4px;
+}
+.managed-list > li.inactive b {
+  color: var(--muted);
+}
+.managed-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+.managed-row b {
+  white-space: nowrap;
+}
+.managed-row small {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.managed-actions {
+  display: flex;
+  gap: 12px;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.managed-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto auto;
+  gap: 8px;
+  align-items: center;
+}
+.managed-edit.wide {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.3fr) auto auto;
+}
+.managed-add .managed-edit {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+}
+.managed-add .managed-edit.wide {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.3fr) auto;
+}
+.managed-edit .error {
+  grid-column: 1 / -1;
+  margin: 0;
+}
 .employee-list {
   list-style: none;
   margin: 0;
@@ -1569,6 +1668,10 @@ label.inline {
   overflow-wrap: anywhere;
 }
 @media (max-width: 760px) {
+  .managed-edit,
+  .managed-edit.wide,
+  .managed-add .managed-edit,
+  .managed-add .managed-edit.wide,
   .employee-add,
   .employee-edit {
     grid-template-columns: 1fr;
