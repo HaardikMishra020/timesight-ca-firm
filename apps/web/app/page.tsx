@@ -2,9 +2,16 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { AiBanner, AiSettings, type AiStatus } from './ai-settings';
+import { AskPanel, SummaryPanel } from './insights';
 import { API, api, failure, hours, isoDate } from './lib';
 
-type Tab = 'overview' | 'review' | 'settings';
+type Tab = 'overview' | 'ask' | 'review' | 'settings';
+const TAB_LABELS: Record<Tab, string> = {
+  overview: 'Overview',
+  ask: 'Ask',
+  review: 'Review queue',
+  settings: 'Settings',
+};
 type Named = { id: string; name: string };
 type Refs = { clients: Named[]; categories: Named[]; employees: Named[] };
 type Period = { from: string; toExclusive: string; label: string | null };
@@ -218,6 +225,17 @@ export default function Page() {
     await load();
   };
   /** A named period goes to the API as a name, so it resolves in the firm's timezone and year. */
+  /** Summary scope: the firm, or the one client, employee or category filtered on; null if several. */
+  function summaryParams(): Record<string, string> | null {
+    const chosen = (['client', 'employee', 'category'] as const).filter((key) => filters[`${key}Id`]);
+    if (chosen.length > 1) return null;
+    const range: Record<string, string> =
+      filters.period === 'custom'
+        ? { from: filters.from, toExclusive: filters.toExclusive }
+        : { period: filters.period };
+    const scope = chosen[0];
+    return scope ? { scope, scopeId: filters[`${scope}Id`], ...range } : { scope: 'firm', ...range };
+  }
   function query(extra: Record<string, string> = {}) {
     const { period, from, toExclusive, ...rest } = filters;
     const range: Record<string, string> = period === 'custom' ? { from, toExclusive } : { period };
@@ -340,6 +358,7 @@ export default function Page() {
           {(
             [
               ['overview', 'Overview'],
+              ['ask', 'Ask'],
               ['review', 'Review queue'],
               ['settings', 'Settings'],
             ] as const
@@ -367,7 +386,7 @@ export default function Page() {
       </aside>
       <main className="main">
         <header className="topbar">
-          <span>Timesight / {tab === 'review' ? 'Review queue' : tab === 'settings' ? 'Settings' : 'Overview'}</span>
+          <span>Timesight / {TAB_LABELS[tab]}</span>
           <span className="status">Synthetic data</span>
         </header>
         <div className="content">
@@ -637,6 +656,7 @@ export default function Page() {
                   <p>Everyone has entries on every working day in this period.</p>
                 )}
               </details>
+              <SummaryPanel params={summaryParams()} />
               <div className="coverage">
                 <strong>Coverage note</strong>
                 <p>
@@ -645,6 +665,17 @@ export default function Page() {
                 </p>
                 <button onClick={() => setTab('review')}>Open review queue →</button>
               </div>
+            </>
+          )}
+          {tab === 'ask' && (
+            <>
+              <div className="heading">
+                <div>
+                  <h1>Ask</h1>
+                  <p>Questions about hours, answered from the same figures as the dashboard.</p>
+                </div>
+              </div>
+              <AskPanel />
             </>
           )}
           {tab === 'review' && (

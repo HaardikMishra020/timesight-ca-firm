@@ -1,8 +1,77 @@
 # Progress and restart point
 
+## 8 December 2026: T17 validated Q&A and T18 summaries
+
+T17 and T18 are built and tested against synthetic fixtures and a recorded AI provider only. The work is not committed yet. No vendor AI adapter exists, so no real model has planned a question or written a summary.
+
+**Checks run on the working tree:**
+
+- `pnpm test:api` with `TEST_DATABASE_URL`: 243/243 pass in 30 suites (was 224 in 28). The run left the test database empty.
+- `pnpm build:api`, `pnpm build:web`, `pnpm lint` and `pnpm format:check` pass.
+- Migration 0011 is applied to `timesight_test` and `timesight_demo`.
+- Browser check on the local demo stack:
+  - The Ask tab and the Overview summary panel render. With no AI connection, both say so clearly and the figures are unaffected.
+  - Sending a ready-made plan to `POST /qa/ask` (no AI needed) answered "Riya Shah 3.5 h; Aman Patel 1.5 h" for Mehta Traders this month, matching the dashboard's 300 minutes. "Sharma" asked "Did you mean Sharma & Sons?".
+
+**T17: validated Q&A** (`src/qa/*`, `POST /qa/ask`):
+
+- **Plan only:** the model returns only a strict JSON plan:
+  - Metric: total hours, entry count, distinct clients or distinct employees.
+  - Group: client, employee, category, week or month.
+  - Entity names as written, a status, and a period (preset, month, financial quarter, financial year or explicit dates).
+  - Unknown keys and values fail validation. There is no field for SQL.
+- **Code does the rest:**
+  - Periods are computed in code from the firm's timezone and financial year. A month or quarter without a year means its latest occurrence that has started; no period means this financial year, which the answer states.
+  - Names are resolved against the master tables. Clients use the ingestion matcher, except that a fuzzy match is accepted only when no other client is close. Employees match by exact name, then a whole word, then similarity. Categories match by name, part of a name, example phrase, then similarity.
+  - Anything unclear returns `clarify` with options. The client resends the returned plan with its choice, so the AI is not asked again.
+- **SQL:** `compileQaQuery` builds parameterized SQL from allow-listed fragments over `reporting_entries`, run as the read-only reporting role.
+- **Response:** the value or rows, the filters in words ("client = X, period = 1 Oct 2026 to 31 Dec 2026, confirmed entries only"), pending hours, and up to 200 source entry IDs.
+- **Answer wording:** a deterministic template answer is always built. The model may reword it, but its text is used only if every number in it appears in the result.
+- **Edge cases:** an empty period says "There is no data for …" (and mentions pending entries). Unsupported questions (profit, fees …) say what can be answered.
+- **Log:** every question is logged in `qa_log` with its plan, query hash, status and answer.
+- New routable AI tasks: `qa_planning`, `qa_answer` and `summary`.
+
+**T18: on-demand summaries** (`src/summaries/*`, migration 0011):
+
+- **Endpoints:** `GET /summaries` returns the cached summary only if it is still current. `POST /summaries` writes one. Scope is the firm, a client, an employee or a category, with a period.
+- **Facts the model sees:** confirmed entries only, read through the reporting role. These are the totals, breakdowns, and up to 60 entries with references E1….
+- **Output check:**
+  - The model returns 3 to 6 sentences, and each must cite entries.
+  - Unknown references or any number not in the facts reject the output; nothing is cached or shown.
+  - Totals shown beside a summary come from SQL.
+- **Cache:** one row per scope, period and prompt version, holding the entries hash and the cited entry IDs.
+  - Statement-level triggers on `time_entries` delete affected summaries. That covers the firm scope, the entry's client, employee and category before and after the change, and any summary that cites the entry. So it covers edits, review decisions, merges, reprocessing and email deletion.
+  - Reads also check the hash, so a stale row is never served.
+  - A failed AI call changes nothing in reports.
+
+**Web:**
+
+- A new Ask tab: question box, examples, the answer with filters applied, pending hours, a supporting table, clarification buttons and source entry IDs.
+- The Overview has a summary panel for the firm, or the one client, employee or category filtered on.
+
+**Tests:**
+
+- `src/qa/plan.spec.ts` (11): plan validation and injection, period resolution, SQL allow-listing, number check, answer text.
+- `test/qa-summaries.int.spec.ts` (8):
+  - Ten known-answer questions plus a grouped one, matched against SQL computed directly from `time_entries`.
+  - Filters, pending hours and AI-answer fallback; clarification and choices.
+  - Unsupported, unknown and empty cases; injection; summary citations and cache.
+  - Invalidation on edit, merge and deletion; rejected and failed AI output.
+
+**Fixed on the way:**
+
+- Month labels now read "Dec 2026" instead of "2026-12".
+- The 60k-row performance test now has a 60 s limit. Loading the rows alone takes about 3.4 s locally (with or without the new triggers); the 2 s report budget is still asserted.
+
+**Still open:**
+
+- No vendor adapter; real plans and summaries need the firm's choice of provider.
+- The 50-question pilot evaluation needs real data.
+- Follow-up questions (A-5), weekly digest (A-3) and anomaly flags (A-4) are not built.
+
 ## 8 December 2026: T15 reporting backend and dashboard, T16 BYOK AI settings
 
-T15 and T16 are built and tested against synthetic fixtures and a recorded AI provider only. The work is not committed yet. No vendor AI adapter exists, so no real provider has been called.
+T15 and T16 are built and tested against synthetic fixtures and a recorded AI provider only. Committed in 29a13a3. No vendor AI adapter exists, so no real provider has been called.
 
 **Checks run on the working tree:**
 

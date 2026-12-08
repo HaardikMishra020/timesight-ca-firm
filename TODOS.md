@@ -1,6 +1,6 @@
 # Project todos
 
-**Status (8 December 2026):** T01–T16 are built, with 224 tests passing; T15/T16 are not committed yet. T05–T16 are verified only with recorded Gmail and AI responses, synthetic fixtures and the local object store; live Google, KMS, a real AI provider, deployment storage and real timesheet samples are still needed. Evidence is in `PROGRESS.md`.
+**Status (8 December 2026):** T01–T18 are built, with 243 tests passing; T17/T18 are not committed yet. T05–T18 are verified only with recorded Gmail and AI responses, synthetic fixtures and the local object store; live Google, KMS, a real AI provider, deployment storage and real timesheet samples are still needed. Evidence is in `PROGRESS.md`.
 
 Each item is complete only when code, tests and documentation agree. See
 `PROGRESS.md` for current evidence and `docs/IMPLEMENTATION_TASKS.md` for
@@ -65,8 +65,8 @@ gates at the owner's request; the full PRD remains open.
 - [x] Financial period resolver and cross-filter parity tests.
 - [x] SELECT-only reporting role/views and permission tests. _(The migration needs CREATEROLE where it runs.)_
 - [x] BYOK AI connections, routing, capability gate, usage and pause handling. _(T16, with a recorded provider; no vendor adapter until the firm picks a provider.)_
-- [ ] Validated Q&A plan; no free-form SQL; deterministic numeric answer.
-- [ ] On-demand summaries with source entry IDs and invalidation strategy.
+- [x] Validated Q&A plan; no free-form SQL; deterministic numeric answer. _(T17; known-answer tests on synthetic data, the 50-question pilot set is still needed.)_
+- [x] On-demand summaries with source entry IDs and invalidation strategy. _(T18: entries-hash cache plus statement-level triggers.)_
 - [x] Performance check at 12 months' synthetic scale. _(60k rows, under 2 s locally; not measured on deployment hardware.)_
 
 ## 6. Backend release gate
@@ -85,6 +85,6 @@ gates at the owner's request; the full PRD remains open.
 - [ ] Verify real owner/admin Google sign-in with credentials.
 - [ ] Live ingestion health and source trace in review queue. _(Partial: source trace, suggestions and bulk client assignment are in the review queue; ingestion health is not.)_
 - [ ] Detailed client, employee and category dashboards.
-- [ ] Drill-down, pending coverage, Q&A and summaries. _(Partial: T15 adds periods, comparison, trend, cross-filtering, drill-down with source links, CSV and missing days to the Overview; Q&A and summaries are not built.)_
+- [x] Drill-down, pending coverage, Q&A and summaries. _(T15 Overview; T17 Ask tab; T18 summary panel. Detailed per-entity pages are T19.)_
 - [x] Admin AI provider settings and a paused/budget banner. _(T16.)_
 - [ ] End-to-end accessibility and performance tests.

@@ -28,6 +28,9 @@ export type ProviderType = (typeof PROVIDER_TYPES)[number];
 export const TASK_REQUIREMENTS: Record<RoutableTask, AiCapability[]> = {
   text_extraction: ['structured_output'],
   layout_mapping: ['structured_output'],
+  qa_planning: ['structured_output'],
+  qa_answer: ['structured_output'],
+  summary: ['structured_output'],
 };
 
 export type ConnectionErrorCode =

@@ -79,7 +79,8 @@ export function resolvePeriod(preset: PeriodPreset, today: string, fyStartMonth:
     case 'last_month': {
       const offset = preset === 'last_month' ? -1 : 0;
       const from = iso(year, month + offset);
-      return { from, toExclusive: iso(year, month + offset + 1), label: from.slice(0, 7) };
+      const { year: y, month: m } = parse(from);
+      return { from, toExclusive: iso(year, month + offset + 1), label: `${MONTHS[m - 1]} ${y}` };
     }
     case 'this_quarter':
     case 'previous_quarter': {
@@ -98,6 +99,35 @@ export function resolvePeriod(preset: PeriodPreset, today: string, fyStartMonth:
       return { from: fy.from, toExclusive: fy.toExclusive, label: fyLabel(fy.startYear, fyStartMonth) };
     }
   }
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const validYear = (year: number) => Number.isInteger(year) && year >= 2000 && year <= 2100;
+
+/** A calendar month, e.g. "October 2026". */
+export function monthPeriod(year: number, month: number): Period {
+  if (!validYear(year) || !Number.isInteger(month) || month < 1 || month > 12) throw new Error('Invalid month');
+  return { from: iso(year, month), toExclusive: iso(year, month + 1), label: `${MONTHS[month - 1]} ${year}` };
+}
+
+/** A named financial year by its start year, e.g. 2026 for FY 2026-27 with an April start. */
+export function financialYearPeriod(startYear: number, startMonth: number): Period {
+  if (!validYear(startYear)) throw new Error('Invalid year');
+  const fy = financialYear(iso(startYear, startMonth), startMonth);
+  return { from: fy.from, toExclusive: fy.toExclusive, label: fyLabel(startYear, startMonth) };
+}
+
+/** A named financial quarter (1-4) of the financial year starting in `startYear`. */
+export function financialQuarterPeriod(startYear: number, quarter: number, startMonth: number): Period {
+  if (!validYear(startYear) || !Number.isInteger(quarter) || quarter < 1 || quarter > 4) {
+    throw new Error('Invalid quarter');
+  }
+  const firstMonth = startMonth + (quarter - 1) * 3;
+  return {
+    from: iso(startYear, firstMonth),
+    toExclusive: iso(startYear, firstMonth + 3),
+    label: `Q${quarter} ${fyLabel(startYear, startMonth)}`,
+  };
 }
 
 /** Same-length period immediately before (PRD D-9 comparisons). */

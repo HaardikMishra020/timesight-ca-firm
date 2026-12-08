@@ -66,6 +66,9 @@ export type AiStatus = {
 
 const ERRORS: Record<string, string> = {
   AI_AUTH_FAILED: 'The provider rejected the key',
+  AI_NOT_CONFIGURED: 'no AI connection is set up yet; an Admin can add one in Settings',
+  AI_PAUSED: 'AI work is paused; see Settings',
+  AI_CAPABILITY_MISSING: 'the routed model lacks a needed capability',
   AI_RATE_LIMITED: 'The provider is rate limiting or out of quota',
   AI_UNAVAILABLE: 'The provider is unavailable',
   AI_TIMEOUT: 'The provider did not answer in time',

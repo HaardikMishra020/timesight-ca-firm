@@ -154,8 +154,9 @@ export function compileEntriesQuery(
   };
 }
 
-/** Employees with no active entry on a working day in the period (PRD D-8, Monday to Saturday). */
-/** `throughExclusive` stops the day series at today, so days that have not happened yet are not "missing". */
+/**
+ * Employees with no active entry on a working day in the period (PRD D-8, Monday to Saturday).
+ * `throughExclusive` stops the day series at today, so days that have not happened yet are not "missing". */
 export function compileMissingDaysQuery(filters: ReportFilters, throughExclusive = filters.toExclusive): ReportQuery {
   const end = throughExclusive < filters.toExclusive ? throughExclusive : filters.toExclusive;
   const { values } = whereFor({ from: filters.from, toExclusive: end });
@@ -173,6 +174,110 @@ export function compileMissingDaysQuery(filters: ReportFilters, throughExclusive
         AND NOT EXISTS (SELECT 1 FROM reporting_entries r WHERE ${clauses.join(' AND ')}
           AND r.employee_id = e.id AND r.work_date = d.day::date)
       ORDER BY e.name, e.id, d.day LIMIT 5000`,
+    values,
+  };
+}
+
+/** What a Q&A plan may ask for (PRD 6.7). Each maps to one fixed SQL expression. */
+export const QA_METRICS = ['total_hours', 'entry_count', 'distinct_clients', 'distinct_employees'] as const;
+export type QaMetric = (typeof QA_METRICS)[number];
+export const QA_GROUPS = ['client', 'employee', 'category', 'week', 'month'] as const;
+export type QaGroup = (typeof QA_GROUPS)[number];
+
+const METRIC_SQL: Record<QaMetric, string> = {
+  total_hours: 'COALESCE(SUM(minutes), 0)::bigint',
+  entry_count: 'COUNT(*)::bigint',
+  distinct_clients: 'COUNT(DISTINCT client_id)::bigint',
+  distinct_employees: 'COUNT(DISTINCT employee_id)::bigint',
+};
+
+function statusClause(clauses: string[], status: EntryStatus) {
+  if (status === 'confirmed') clauses.push(CONFIRMED);
+  else if (status === 'pending') clauses.push(PENDING);
+  else if (status !== 'all') throw new Error('Unsupported status');
+}
+
+/**
+ * Compiles a validated Q&A plan. Only allow-listed metric and group keys select SQL fragments;
+ * every value is a parameter. `total_hours` is returned in minutes; the caller formats hours.
+ * Groups come back as `key` (ID or bucket start) and `label`, largest first, at most 50.
+ */
+export function compileQaQuery(
+  filters: ReportFilters,
+  status: EntryStatus,
+  metric: QaMetric,
+  groupBy: QaGroup | null,
+): ReportQuery {
+  const value = METRIC_SQL[metric];
+  if (!value) throw new Error('Unsupported metric');
+  const { clauses, values } = whereFor(filters);
+  statusClause(clauses, status);
+  const where = clauses.join(' AND ');
+  if (groupBy === null) {
+    return {
+      sql: `SELECT ${value} AS value, COUNT(*)::bigint AS entry_count FROM reporting_entries WHERE ${where}`,
+      values,
+    };
+  }
+  if (groupBy === 'week' || groupBy === 'month') {
+    const bucket = groupBy === 'week' ? `date_trunc('week', work_date)` : `date_trunc('month', work_date)`;
+    return {
+      sql: `SELECT ${bucket}::date::text AS key, ${bucket}::date::text AS label,
+          ${value} AS value, COUNT(*)::bigint AS entry_count
+        FROM reporting_entries WHERE ${where} GROUP BY 1 ORDER BY 1 LIMIT 50`,
+      values,
+    };
+  }
+  const columns = dimensions[groupBy];
+  if (!columns) throw new Error('Unsupported group');
+  const [id, name] = columns;
+  return {
+    sql: `SELECT ${id}::text AS key, ${name} AS label, ${value} AS value, COUNT(*)::bigint AS entry_count
+      FROM reporting_entries WHERE ${where} GROUP BY ${id}, ${name}
+      ORDER BY value DESC, label ASC NULLS LAST LIMIT 50`,
+    values,
+  };
+}
+
+/** IDs of the entries behind a figure, newest first, so an answer can cite its sources. */
+export function compileEntryIdsQuery(filters: ReportFilters, status: EntryStatus, limit: number): ReportQuery {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new Error('Invalid limit');
+  const { clauses, values } = whereFor(filters);
+  statusClause(clauses, status);
+  values.push(limit);
+  return {
+    sql: `SELECT id FROM reporting_entries WHERE ${clauses.join(' AND ')}
+      ORDER BY work_date DESC, id DESC LIMIT $${values.length}`,
+    values,
+  };
+}
+
+/**
+ * Fingerprint of the confirmed entries in a scope and period: the summary cache key. Any change
+ * to an entry's minutes, date, client, employee, category or description changes it.
+ */
+export function compileConfirmedHashQuery(filters: ReportFilters): ReportQuery {
+  const { clauses, values } = whereFor(filters);
+  clauses.push(CONFIRMED);
+  return {
+    sql: `SELECT COUNT(*)::bigint AS entry_count, COALESCE(SUM(minutes), 0)::bigint AS minutes,
+        md5(COALESCE(string_agg(concat_ws(':', id, minutes, work_date, client_id, employee_id, category_id,
+          md5(description)), ',' ORDER BY id), '')) AS hash
+      FROM reporting_entries WHERE ${clauses.join(' AND ')}`,
+    values,
+  };
+}
+
+/** The confirmed entries a summary may cite: the largest first, at most `limit`. */
+export function compileSummaryEntriesQuery(filters: ReportFilters, limit: number): ReportQuery {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error('Invalid limit');
+  const { clauses, values } = whereFor(filters);
+  clauses.push(CONFIRMED);
+  values.push(limit);
+  return {
+    sql: `SELECT id, work_date::text AS work_date, minutes, description, client_name, employee_name, category_name
+      FROM reporting_entries WHERE ${clauses.join(' AND ')}
+      ORDER BY minutes DESC, work_date DESC, id LIMIT $${values.length}`,
     values,
   };
 }

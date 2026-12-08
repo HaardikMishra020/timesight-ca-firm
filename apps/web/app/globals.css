@@ -1173,3 +1173,65 @@ details.missing ul {
   top: 8px;
   z-index: 2;
 }
+/* T17 Q&A and T18 summaries */
+.ask-form label {
+  font-weight: 600;
+}
+.ask-form > div {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+}
+.ask-form input {
+  flex: 1;
+}
+.examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.answer {
+  margin-top: 20px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.answer .asked {
+  color: var(--muted);
+}
+.answer-text {
+  font-size: 17px;
+  line-height: 1.5;
+  margin: 8px 0 10px;
+}
+.applied {
+  background: var(--mint);
+  color: var(--green-dark);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.sources {
+  margin-top: 10px;
+  font-size: 12px;
+}
+.sources summary {
+  cursor: pointer;
+  color: var(--green);
+  font-weight: 600;
+}
+.sources ul {
+  columns: 2;
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+.sources code {
+  font-size: 11px;
+}
+.summary-text {
+  line-height: 1.6;
+  padding-left: 20px;
+}
+.summary-text small {
+  color: var(--muted);
+  cursor: help;
+}

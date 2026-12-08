@@ -385,5 +385,6 @@ integration('SQL reporting, drill-down parity and the reporting role on PostgreS
     expect(sum(weeks.map((row) => row.minutes))).toBe(headline.confirmedMinutes);
     expect(page.items).toHaveLength(100);
     expect(elapsed).toBeLessThan(2000);
-  });
+    // Loading 60,000 rows takes a few seconds on its own; only the report queries are timed.
+  }, 60_000);
 });
