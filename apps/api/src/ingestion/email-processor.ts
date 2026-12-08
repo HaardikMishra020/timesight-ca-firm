@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { AiGateway, AiGatewayError, writeUsage, type AiUsageRecord } from '../ai/ai-gateway';
 import {
@@ -22,6 +22,7 @@ import {
   type SheetTable,
 } from '../extraction/sheet-parser';
 import { parseTextBody } from '../extraction/text-parser';
+import { applyCorrections, linkSuccessors, supersedePending } from '../extraction/reprocess';
 import { PARSER_VERSIONS, type ExtractedLine } from '../extraction/types';
 import { EnvelopeError } from '../security/envelope';
 import { ObjectStore, StorageError, type StoredObject } from '../storage/object-store';
@@ -38,6 +39,7 @@ type ClaimedEmail = {
   sent_at: Date;
   raw_object_key: string;
   processing_attempts: number;
+  subject: string | null;
 };
 
 type AttachmentStatus = 'parsed' | 'layout_unrecognized' | 'unreadable' | 'encrypted' | 'empty';
@@ -54,7 +56,7 @@ type LayoutRecord = { fingerprint: string; mapping: LayoutMapping | null; approv
 type CachedLayout = { approved: boolean; mapping: LayoutMapping | null; proposed: boolean };
 
 /** Per-email working state that must survive a thrown error (cleanup and usage accounting). */
-type WorkState = { stored: string[]; usage: AiUsageRecord[]; ai: AiRunInfo | null };
+type WorkState = { stored: string[]; replaced: string[]; usage: AiUsageRecord[]; ai: AiRunInfo | null };
 type AiRunInfo = { providerType: string; model: string; promptVersions: Set<string> };
 
 /** Stable codes for `emails.status_reason`; never content. */
@@ -66,7 +68,12 @@ export type ProcessingIssue =
   | 'layout_unrecognized'
   | 'sheet_truncated'
   | 'no_timesheet_content'
+  | 'possible_correction'
   | `ai_${string}`;
+
+/** Visible in `status_reason` without making the email partial or failed. */
+const ADVISORY_ISSUES = new Set(['no_timesheet_content', 'possible_correction']);
+const CORRECTION_SUBJECT = /\b(revised|correction|corrected|updated|replaces?|amended)\b/i;
 
 class PermanentFailure extends Error {
   constructor(readonly code: string) {
@@ -80,6 +87,10 @@ export type ProcessingOutcome = {
   entries: number;
   pending: number;
   issues: string[];
+  /** Lines skipped because their source already has a confirmed entry (reprocessing). */
+  kept?: number;
+  /** Earlier pending rows (and corrected rows) superseded by this run. */
+  superseded?: number;
 };
 
 /**
@@ -108,11 +119,11 @@ export class EmailProcessingService {
        WHERE id=(SELECT id FROM emails WHERE status='queued' AND processing_available_at<=now()
                    AND raw_object_key NOT LIKE 'synthetic://%'
                  ORDER BY processing_available_at,created_at FOR UPDATE SKIP LOCKED LIMIT 1)
-       RETURNING id,employee_id,sent_at,raw_object_key,processing_attempts`,
+       RETURNING id,employee_id,sent_at,raw_object_key,processing_attempts,subject`,
     );
     const email = claimed.rows[0];
     if (!email) return null;
-    const state: WorkState = { stored: [], usage: [], ai: null };
+    const state: WorkState = { stored: [], replaced: [], usage: [], ai: null };
     try {
       return await this.process(email, state);
     } catch (error) {
@@ -138,16 +149,24 @@ export class EmailProcessingService {
       }
       const kind: SheetKind = attachment.kind;
       let object: StoredObject;
-      try {
-        object = await this.objects.put(attachment.content, SHEET_MIME_TYPES[kind]);
-      } catch (error) {
-        if (error instanceof StorageError && error.code === 'STORAGE_TOO_LARGE') {
-          issues.add('attachment_too_large');
-          continue;
+      // A reprocessed email reuses the attachment object it stored before (same part, same bytes).
+      const previous = await this.storedAttachment(email.id, attachment.partRef);
+      const digest = createHash('sha256').update(attachment.content).digest();
+      if (previous && previous.sha256.equals(digest)) {
+        object = previous;
+      } else {
+        try {
+          object = await this.objects.put(attachment.content, SHEET_MIME_TYPES[kind]);
+        } catch (error) {
+          if (error instanceof StorageError && error.code === 'STORAGE_TOO_LARGE') {
+            issues.add('attachment_too_large');
+            continue;
+          }
+          throw error;
         }
-        throw error;
+        stored.push(object.key);
+        if (previous) state.replaced.push(previous.key);
       }
-      stored.push(object.key);
       const record: AttachmentRecord = {
         partRef: attachment.partRef,
         filename: attachment.filename,
@@ -209,7 +228,17 @@ export class EmailProcessingService {
       else lines = result.lines;
     }
     if (!lines.length && !issues.size) issues.add('no_timesheet_content');
+    if (lines.length && email.subject && CORRECTION_SUBJECT.test(email.subject)) issues.add('possible_correction');
     return this.commit(email, message.text, attachments, layouts, lines, [...issues], state);
+  }
+
+  private async storedAttachment(emailId: string, partRef: string): Promise<StoredObject | null> {
+    const result = await this.pool.query<{ object_key: string; sha256: Buffer; size_bytes: number | null }>(
+      'SELECT object_key,sha256,size_bytes FROM email_attachments WHERE email_id=$1 AND part_id=$2',
+      [emailId, partRef],
+    );
+    const row = result.rows[0];
+    return row ? { key: row.object_key, sha256: row.sha256, size: row.size_bytes ?? 0 } : null;
   }
 
   private async cachedLayout(employeeId: string, fingerprint: string): Promise<CachedLayout | null> {
@@ -295,7 +324,10 @@ export class EmailProcessingService {
         await client.query(
           `INSERT INTO email_attachments(id,email_id,part_id,filename,mime_type,object_key,sha256,
              size_bytes,extraction_status,line_count)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+           ON CONFLICT(email_id,part_id) DO UPDATE SET filename=EXCLUDED.filename,mime_type=EXCLUDED.mime_type,
+             object_key=EXCLUDED.object_key,sha256=EXCLUDED.sha256,size_bytes=EXCLUDED.size_bytes,
+             extraction_status=EXCLUDED.extraction_status,line_count=EXCLUDED.line_count,updated_at=now()`,
           [
             randomUUID(),
             email.id,
@@ -304,7 +336,7 @@ export class EmailProcessingService {
             attachment.mimeType,
             attachment.stored.key,
             attachment.stored.sha256,
-            attachment.stored.size,
+            attachment.stored.size || null,
             attachment.status,
             attachment.lineCount,
           ],
@@ -330,6 +362,10 @@ export class EmailProcessingService {
         );
       }
       const timezone = settings.rows[0].timezone;
+      // Reprocessing: earlier pending rows give way to this run; confirmed rows are never touched,
+      // and a line whose source already has a confirmed entry is not inserted again.
+      const { protectedRefs, supersededIds } = await supersedePending(client, email.id, runId);
+      const fresh = lines.filter((line) => !protectedRefs.has(line.sourceRef));
       const pending = await insertEntries(
         client,
         {
@@ -340,9 +376,11 @@ export class EmailProcessingService {
           timezone,
           threshold: Number(settings.rows[0].confidence_threshold),
         },
-        lines.map((line) => resolveLineDate(line, new Date(email.sent_at), timezone)),
+        fresh.map((line) => resolveLineDate(line, new Date(email.sent_at), timezone)),
       );
-      const blocking = issues.filter((issue) => issue !== 'no_timesheet_content');
+      await linkSuccessors(client, supersededIds, runId);
+      const corrected = await applyCorrections(client, email.id, runId);
+      const blocking = issues.filter((issue) => !ADVISORY_ISSUES.has(issue));
       const status = !lines.length
         ? blocking.length
           ? 'failed'
@@ -356,7 +394,17 @@ export class EmailProcessingService {
         [email.id, status, issues.length ? issues.join(',') : null, text.slice(0, BODY_TEXT_LIMIT) || null],
       );
       await client.query('COMMIT');
-      return { emailId: email.id, status, entries: lines.length, pending, issues };
+      // Objects replaced by a changed attachment are unreferenced only once the commit succeeds.
+      await Promise.all(state.replaced.map((key) => this.objects.delete(key).catch(() => undefined)));
+      return {
+        emailId: email.id,
+        status,
+        entries: fresh.length,
+        pending,
+        issues,
+        kept: lines.length - fresh.length,
+        superseded: supersededIds.length + corrected,
+      };
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;

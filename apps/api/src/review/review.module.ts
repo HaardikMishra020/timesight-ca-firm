@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { ReviewController } from './review.controller';
+import { EntriesController, ReviewController } from './review.controller';
 
-@Module({ controllers: [ReviewController] })
+@Module({ controllers: [ReviewController, EntriesController] })
 export class ReviewModule {}

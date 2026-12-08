@@ -1,15 +1,79 @@
 # Progress and restart point
 
+## 8 December 2026: T11 reprocessing and corrections, T12 review and admin APIs
+
+T11 and T12 are built and tested against synthetic fixtures and the recorded AI fake only. The work is not committed yet.
+
+**Checks run on the working tree:**
+
+- `pnpm test:api` with `TEST_DATABASE_URL`: 189/189 pass in 24 suites (was 174 in 23). The run left no fixture rows behind.
+- `pnpm build:api`, `pnpm build:web`, `pnpm lint` and `pnpm format:check` pass.
+- Migration 0008 is applied to `timesight_test` and `timesight_demo`. The demo database now has 0001–0008; it had stopped at 0003.
+- Browser check on the local demo stack: the review queue showed reason filters with counts, the suggestion line with confidence, the source trace and Confirm/Discard. Picking a client and confirming the entry emptied the queue. The only console errors were two 401s from the session check before sign-in.
+
+**T11: transactional reprocessing and corrections** (`src/extraction/reprocess.ts`, `src/ingestion/email-processor.ts`, migration 0008):
+
+- A reprocess commits in the same transaction as the new run:
+  - Earlier `needs_review` rows from the email are marked `superseded`, with `superseded_in_run_id` and then `superseded_by_id` set, and their open reasons are resolved.
+  - Confirmed rows are never touched. Their source refs are protected, so a replay does not insert a duplicate.
+  - Any failure rolls back to the previous state.
+- Replaying an email is idempotent. Stored attachment objects are reused when the part and SHA-256 match, and replaced objects are deleted only after COMMIT.
+- Concurrent workers cannot process the same email twice; the existing claim lock covers reprocessing.
+- `requestReprocess` is all-or-nothing for a list of emails. It re-queues them, resets attempts, increments `processing_version` and audits each one.
+- **Correction emails** (table `email_corrections`): an Admin records that email B corrects email A, optionally for specific work dates.
+  - Both emails must be from the same employee, and B must have a completed run.
+  - Cycles are rejected.
+  - A's confirmed and pending entries for those dates become `superseded`, so totals count only B.
+  - A later reprocess of A applies the recorded correction again.
+- A subject such as "revised" or "correction" adds the advisory review reason `possible_correction`. It never supersedes anything by itself.
+
+**T12: review and admin APIs:**
+
+- `GET /reviews` (`src/review/review-queue.ts`):
+  - Lists pending entries oldest first, with keyset paging and an optional reason filter.
+  - Returns counts per reason, the current suggestion with field confidences, and named client and category candidates.
+  - Each item also has a source trace (email, Gmail id, employee, source ref, attachment filename, provider, model and prompt version) and how many other pending entries share its raw client name.
+  - `GET /reviews/count` feeds the badge.
+- Review actions (`src/review/review-actions.ts`, `review.controller.ts`):
+  - `POST /reviews/:id/accept`, `/resolve` and `/discard` take an optional `expectedVersion`. A stale version returns 409.
+  - `POST /reviews/bulk` applies a list of actions all-or-nothing. If any item fails it returns 422 `BULK_REJECTED` with each failure, and nothing is saved.
+  - `POST /reviews/bulk/client` assigns a client to every pending entry with the same raw name, confirms those with nothing left open, and learns the alias.
+  - `PATCH /entries/:id` edits a confirmed entry, with `expectedVersion` required. `GET /entries/:id/history` returns its audit trail.
+- Email administration (`src/emails/`): `GET /emails`, `GET /emails/:id`, `POST /emails/:id/reprocess`, `POST /emails/reprocess` (by ids, or every email with pending entries) and `POST /emails/:id/corrects`. Responses carry metadata only, never the subject or body.
+- Reference administration (`src/admin/`):
+  - Category list, create and edit.
+  - Client aliases: list, add, delete. Deleting the last alias is refused.
+  - `GET /layouts/pending` and `POST /layouts/:id/approve`, which can also re-queue the emails waiting on that layout. Header text is not returned.
+- Every route is Admin-only and every change writes `entity_audit_log`. Audit JSON leaves out raw client names, descriptions and email content.
+- **Web** (`apps/web/app/page.tsx`): the review queue now shows reason filters, the suggestion with its confidence, candidate chips, the source trace with an "Open email" Gmail link, and Accept suggestion, Confirm and Discard (each sending the entry version). An "apply to all N" checkbox runs the bulk client assignment. "Load more" follows the cursor.
+
+**Tests** (`test/review-reprocess.int.spec.ts`, 15):
+
+- Reprocessing: replay idempotency, an Admin correction surviving a reprocess, rollback on a failing commit, concurrent workers, and reprocess guards.
+- Corrections: by work date, effect on totals, re-applied on reprocess, and the exists, cycle, employee-mismatch and not-processed errors.
+- Review: queue grouping and paging, bulk client assignment, accept with a version, accept on an incomplete entry, bulk all-or-nothing, and confirmed edits with audit.
+- Admin: categories, aliases, and layout approval with reprocess.
+
+**Still open after T11/T12:**
+
+- **Auto-confirmed rows:** reprocessing keeps every confirmed row, including those confirmed automatically. A wrong auto-confirmation needs an Admin edit, discard or correction.
+- **Correction detection:** corrections are recorded by hand. The subject hint is advisory only.
+- **Client creation error:** `createClient` in `reference.controller` still throws a plain `Error`, which maps to 500 instead of 400/409.
+- **Merges:** client and category merges with repointing (T13) are not built.
+- **Carried over:** no real AI provider, no embeddings, sender spoofing, real samples and the day-first date assumption.
+
+**Next:** T13 (client and category merges) and T14 (email deletion and derived-content cleanup), then T15 (SQL reporting and permissions) and T16 (AI connection management).
+
 ## 8 December 2026: T09 AI extraction gateway and T10 matching
 
-T09 and T10 are built and tested with a recorded AI provider and synthetic fixtures only. **No real AI provider is wired:** the firm has not approved one, so the adapter registry is empty, and in production every AI task reports `AI_NOT_CONFIGURED` while the deterministic paths keep working. The work is not committed yet.
+T09 and T10 are built and tested with a recorded AI provider and synthetic fixtures only. **No real AI provider is wired:** the firm has not approved one, so the adapter registry is empty, and in production every AI task reports `AI_NOT_CONFIGURED` while the deterministic paths keep working. Committed as `f4b5d0c`.
 
 **Checks run on the working tree:**
 
 - `pnpm test:api` with `TEST_DATABASE_URL`: 174/174 pass in 23 suites (was 134 in 19). Two full runs left no fixture rows behind.
 - `pnpm build:api`, `pnpm build:web`, `pnpm lint` and `pnpm format:check` pass.
 - The compiled Nest application context boots, and the gateway answers `AI_NOT_CONFIGURED` when nothing is configured.
-- Migration 0007 is applied to `timesight_test` only. `timesight_demo` still needs 0004�0007.
+- Migration 0007 is applied to `timesight_test` only. `timesight_demo` still needs 0004–0007.
 
 **T09: AI gateway** (`src/ai/`):
 

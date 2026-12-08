@@ -15,17 +15,48 @@ type Hours = {
   unallocatedPendingEntriesAllTime: number;
 };
 type Group = Named & { minutes: number; entry_count: number };
+type Candidate = { clientId: string; score: number; name: string | null };
 type Review = {
   id: string;
+  version: number;
   description: string;
-  client_name_raw: string | null;
-  client_id: string | null;
-  category_id: string | null;
-  minutes: number | null;
-  work_date: string | null;
-  source_ref: string;
-  reasons: string[];
+  clientNameRaw: string | null;
+  suggestion: {
+    clientId: string | null;
+    clientName: string | null;
+    categoryId: string | null;
+    categoryName: string | null;
+    minutes: number | null;
+    workDate: string | null;
+    workDateInferred: boolean;
+  };
+  confidence: { overall: number | null; client: number | null; category: number | null; hours: number | null };
+  reasons: Array<{
+    code: string;
+    clientCandidates: Candidate[];
+    categoryCandidates: Array<{ categoryId: string; name: string | null }>;
+  }>;
+  sameNamePending: number;
+  source: {
+    emailId: string;
+    gmailMessageId: string;
+    sentAt: string;
+    employeeName: string;
+    sourceRef: string;
+    attachmentFilename: string | null;
+    provider: string | null;
+    model: string | null;
+  };
 };
+type Queue = { total: number; counts: Record<string, number>; items: Review[]; nextCursor: string | null };
+type ReviewAct = (
+  id: string,
+  action: 'resolve' | 'discard' | 'accept',
+  body?: object,
+  bulk?: { clientNameRaw: string; clientId: string },
+) => Promise<void>;
+const reasonLabel = (code: string) => code.replaceAll('_', ' ');
+const percent = (value: number | null) => (value === null ? '–' : `${Math.round(value * 100)}%`);
 type Settings = { financial_year_start_month: number; timezone: string; confidence_threshold: string };
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -62,7 +93,9 @@ export default function Page() {
   const [refs, setRefs] = useState<Refs>({ clients: [], categories: [], employees: [] });
   const [report, setReport] = useState<Hours | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
-  const [reviews, setReviews] = useState<Review[]>([]);
+  const [queue, setQueue] = useState<Queue>({ total: 0, counts: {}, items: [], nextCursor: null });
+  const [reason, setReason] = useState('');
+  const reviews = queue.items;
   const [settings, setSettings] = useState<Settings | null>(null);
   const [groupBy, setGroupBy] = useState<'client' | 'employee' | 'category'>('client');
 
@@ -75,20 +108,20 @@ export default function Page() {
         api<Refs>('/reference'),
         api<Hours>(`/reports/hours?${f}`),
         api<Group[]>(`/reports/breakdown?${f}&groupBy=${groupBy}`),
-        api<Review[]>('/reviews?limit=100'),
+        api<Queue>(`/reviews?limit=50${reason ? `&reason=${reason}` : ''}`),
         api<Settings>('/settings/firm'),
       ]);
       setRefs(r);
       setReport(h);
       setGroups(g);
-      setReviews(q);
+      setQueue(q);
       setSettings(s);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not load data');
     } finally {
       setBusy(false);
     }
-  }, [filters, groupBy]);
+  }, [filters, groupBy, reason]);
 
   useEffect(() => {
     api<{ id: string; roles: string[] }>('/auth/me')
@@ -117,9 +150,24 @@ export default function Page() {
     await api('/auth/logout', { method: 'POST' });
     setUser(null);
   }
-  async function reviewAction(id: string, action: 'resolve' | 'discard', patch?: object) {
-    await api(`/reviews/${id}/${action}`, { method: 'POST', body: patch ? JSON.stringify(patch) : undefined });
+  const reviewAction: ReviewAct = async (id, action, body, bulk) => {
+    await api(`/reviews/${id}/${action}`, { method: 'POST', body: JSON.stringify(body ?? {}) });
+    // Resolving one spelling first teaches the alias; the bulk call then settles the other entries.
+    if (bulk) await api('/reviews/bulk/client', { method: 'POST', body: JSON.stringify(bulk) });
     await load();
+  };
+  async function loadMore() {
+    if (!queue.nextCursor) return;
+    setBusy(true);
+    try {
+      const params = new URLSearchParams({ limit: '50', cursor: queue.nextCursor, ...(reason ? { reason } : {}) });
+      const next = await api<Queue>(`/reviews?${params.toString()}`);
+      setQueue({ ...next, items: [...queue.items, ...next.items] });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not load more');
+    } finally {
+      setBusy(false);
+    }
   }
   async function createClient(name: string) {
     const created = await api<Named>('/reference/clients', { method: 'POST', body: JSON.stringify({ name }) });
@@ -207,7 +255,7 @@ export default function Page() {
             >
               <i />
               {label}
-              {key === 'review' && reviews.length > 0 && <em>{reviews.length}</em>}
+              {key === 'review' && queue.total > 0 && <em>{queue.total}</em>}
             </button>
           ))}
         </nav>
@@ -348,15 +396,27 @@ export default function Page() {
               <div className="heading">
                 <div>
                   <h1>
-                    Review queue <span className="count">{reviews.length}</span>
+                    Review queue <span className="count">{queue.total}</span>
                   </h1>
-                  <p>Confirm corrected entries or discard lines that should not count.</p>
+                  <p>Accept a suggestion, correct an entry, or discard lines that should not count.</p>
                 </div>
                 <button className="button outline" disabled={busy} onClick={() => void load()}>
                   {busy ? 'Refreshing…' : 'Refresh queue'}
                 </button>
               </div>
               <SampleForm employees={refs.employees} onAdded={load} />
+              <div className="reason-filter" role="group" aria-label="Filter by reason">
+                <button className={reason === '' ? 'active' : ''} onClick={() => setReason('')}>
+                  All <span>{queue.total}</span>
+                </button>
+                {Object.entries(queue.counts)
+                  .filter(([, count]) => count > 0)
+                  .map(([code, count]) => (
+                    <button key={code} className={reason === code ? 'active' : ''} onClick={() => setReason(code)}>
+                      {reasonLabel(code)} <span>{count}</span>
+                    </button>
+                  ))}
+              </div>
               {reviews.length ? (
                 <div className="review-list">
                   {reviews.map((entry) => (
@@ -368,6 +428,11 @@ export default function Page() {
                       createClient={createClient}
                     />
                   ))}
+                  {queue.nextCursor && (
+                    <button className="button outline" disabled={busy} onClick={() => void loadMore()}>
+                      Load more
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="empty large">
@@ -485,66 +550,96 @@ function ReviewCard({
 }: {
   entry: Review;
   refs: Refs;
-  act: (id: string, action: 'resolve' | 'discard', patch?: object) => Promise<void>;
+  act: ReviewAct;
   createClient: (name: string) => Promise<string>;
 }) {
-  const [clientId, setClientId] = useState(entry.client_id ?? '');
-  const [categoryId, setCategoryId] = useState(entry.category_id ?? '');
-  const [minutes, setMinutes] = useState(entry.minutes?.toString() ?? '');
-  const [workDate, setWorkDate] = useState(entry.work_date ?? '');
+  const { suggestion } = entry;
+  const [clientId, setClientId] = useState(suggestion.clientId ?? '');
+  const [categoryId, setCategoryId] = useState(suggestion.categoryId ?? '');
+  const [minutes, setMinutes] = useState(suggestion.minutes?.toString() ?? '');
+  const [workDate, setWorkDate] = useState(suggestion.workDate ?? '');
+  const [applyAll, setApplyAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [showCreate, setShowCreate] = useState(false);
-  const [clientName, setClientName] = useState(entry.client_name_raw ?? '');
-  async function action(kind: 'resolve' | 'discard') {
+  const [clientName, setClientName] = useState(entry.clientNameRaw ?? '');
+  const complete = Boolean(suggestion.clientId && suggestion.categoryId && suggestion.minutes && suggestion.workDate);
+  const candidates = entry.reasons.flatMap((reason) => reason.clientCandidates).filter((c) => c.name);
+  async function run(work: () => Promise<void>) {
     setBusy(true);
     setError('');
     try {
-      if (kind === 'resolve') {
-        if (
-          !clientId ||
-          !categoryId ||
-          !workDate ||
-          !Number.isInteger(Number(minutes)) ||
-          Number(minutes) < 1 ||
-          Number(minutes) > 960
-        )
-          throw new Error('Choose a client, category, valid minutes and work date');
-        await act(entry.id, kind, { clientId, categoryId, minutes: Number(minutes), workDate });
-      } else await act(entry.id, kind);
+      await work();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Action failed');
     } finally {
       setBusy(false);
     }
   }
-  async function addClient() {
-    setBusy(true);
-    setError('');
-    try {
+  const resolve = () =>
+    run(async () => {
+      const value = Number(minutes);
+      if (!clientId || !categoryId || !workDate || !Number.isInteger(value) || value < 1 || value > 960)
+        throw new Error('Choose a client, category, valid minutes and work date');
+      const bulk = applyAll && entry.clientNameRaw ? { clientNameRaw: entry.clientNameRaw, clientId } : undefined;
+      await act(
+        entry.id,
+        'resolve',
+        { clientId, categoryId, minutes: value, workDate, expectedVersion: entry.version },
+        bulk,
+      );
+    });
+  const addClient = () =>
+    run(async () => {
       setClientId(await createClient(clientName));
       setShowCreate(false);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not create client');
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
   return (
     <article className="review-card">
       <div className="review-head">
         <div>
           <h2>{entry.description}</h2>
           <p>
-            From: {entry.client_name_raw || 'Unspecified client'} · Source {entry.source_ref}
+            Written as: {entry.clientNameRaw || 'Unspecified client'} · {entry.source.employeeName} ·{' '}
+            {new Date(entry.source.sentAt).toLocaleDateString('en-IN')}
+          </p>
+          <p className="source">
+            {entry.source.attachmentFilename ? `${entry.source.attachmentFilename} · ` : ''}
+            {entry.source.sourceRef} · {entry.source.provider}
+            {entry.source.model ? ` (${entry.source.model})` : ''} ·{' '}
+            <a
+              href={`https://mail.google.com/mail/u/0/#all/${encodeURIComponent(entry.source.gmailMessageId)}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open email
+            </a>
           </p>
         </div>
         <div className="reasons">
           {entry.reasons.map((x) => (
-            <span key={x}>{x.replaceAll('_', ' ')}</span>
+            <span key={x.code}>{reasonLabel(x.code)}</span>
           ))}
         </div>
       </div>
+      <p className="suggestion">
+        Suggestion: {suggestion.clientName ?? 'no client'} · {suggestion.categoryName ?? 'no category'} ·{' '}
+        {suggestion.minutes ? `${hours(suggestion.minutes)} h` : 'no hours'} · {suggestion.workDate ?? 'no date'}
+        {suggestion.workDateInferred ? ' (sent date)' : ''} — confidence {percent(entry.confidence.overall)}
+      </p>
+      {candidates.length > 0 && (
+        <div className="candidates" aria-label="Closest known clients">
+          {candidates.map((candidate) => (
+            <button
+              key={candidate.clientId}
+              className={clientId === candidate.clientId ? 'active' : ''}
+              onClick={() => setClientId(candidate.clientId)}
+            >
+              {candidate.name} <span>{percent(candidate.score)}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <div className="review-fields">
         <label>
           Client
@@ -577,6 +672,13 @@ function ReviewCard({
           <input type="date" value={workDate} onChange={(e) => setWorkDate(e.target.value)} />
         </label>
       </div>
+      {entry.sameNamePending > 0 && (
+        <label className="apply-all">
+          <input type="checkbox" checked={applyAll} onChange={(e) => setApplyAll(e.target.checked)} />
+          Also apply this client to {entry.sameNamePending} other pending{' '}
+          {entry.sameNamePending === 1 ? 'entry' : 'entries'} written as “{entry.clientNameRaw}”
+        </label>
+      )}
       <div className="client-create">
         <button onClick={() => setShowCreate(!showCreate)}>
           {showCreate ? 'Cancel new client' : 'Create new client'}
@@ -601,10 +703,23 @@ function ReviewCard({
         </p>
       )}
       <div className="review-actions">
-        <button className="button primary" disabled={busy} onClick={() => void action('resolve')}>
+        {complete && (
+          <button
+            className="button outline"
+            disabled={busy}
+            onClick={() => void run(() => act(entry.id, 'accept', { expectedVersion: entry.version }))}
+          >
+            Accept suggestion
+          </button>
+        )}
+        <button className="button primary" disabled={busy} onClick={() => void resolve()}>
           Confirm entry
         </button>
-        <button className="button quiet" disabled={busy} onClick={() => void action('discard')}>
+        <button
+          className="button quiet"
+          disabled={busy}
+          onClick={() => void run(() => act(entry.id, 'discard', { expectedVersion: entry.version }))}
+        >
           Discard entry
         </button>
       </div>

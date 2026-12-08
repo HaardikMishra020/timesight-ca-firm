@@ -1,6 +1,6 @@
 # Project todos
 
-**Status (8 December 2026):** T01–T08 are done, with 134 tests passing. T05–T08 are verified only with recorded Gmail responses, synthetic fixtures and the local object store; live Google, KMS, deployment storage and real timesheet samples are still needed. Evidence is in `PROGRESS.md`.
+**Status (8 December 2026):** T01–T12 are built, with 189 tests passing; T11/T12 are not committed yet. T05–T12 are verified only with recorded Gmail and AI responses, synthetic fixtures and the local object store; live Google, KMS, a real AI provider, deployment storage and real timesheet samples are still needed. Evidence is in `PROGRESS.md`.
 
 Each item is complete only when code, tests and documentation agree. See
 `PROGRESS.md` for current evidence and `docs/IMPLEMENTATION_TASKS.md` for
@@ -37,22 +37,22 @@ gates at the owner's request; the full PRD remains open.
 
 ## 3. Extraction and normalization
 
-- [x] Parse .xlsx, .xls and .csv with multi-sheet/layout mapping cache. _(SheetJS 0.20.3; the Admin layout-approval endpoint is part of T12; real samples still to check.)_
+- [x] Parse .xlsx, .xls and .csv with multi-sheet/layout mapping cache. _(SheetJS 0.20.3; Admin layout approval added in T12; real samples still to check.)_
 - [x] Extract text lines via versioned AI gateway and strict DTO schema. _(Recorded provider only; no vendor adapter until the firm approves a provider.)_
 - [x] Deterministic hours parser; reject missing or invalid hours.
 - [x] Date resolver including accepted sent-date fallback in firm timezone.
 - [x] Employee from verified sender only; validate per-line/day/future limits. _(Boundary tests added; the `From`-header spoofing check is still open.)_
 - [x] Client seed/import, aliases, exact/fuzzy match and ambiguity handling. _(Trigram matching; embedding match not built.)_
-- [ ] Category defaults, admin edits, learned examples and classification. _(Partial: defaults seed, learned examples and rule/example classification are done; Admin category edits are T12.)_
+- [x] Category defaults, admin edits, learned examples and classification. _(AI category classification is used on the prose path only.)_
 - [x] Record run/provider/model/prompt, field confidence and review reasons.
-- [ ] Transactional pending reprocessing with confirmed-entry guard.
-- [ ] Unit and fixture tests for each format, rule and replay path. _(Partial: each format and the T08�T10 rules are covered; the replay path is T11.)_
+- [x] Transactional pending reprocessing with confirmed-entry guard. _(Auto-confirmed rows are also kept.)_
+- [x] Unit and fixture tests for each format, rule and replay path.
 
 ## 4. Review, corrections and privacy
 
-- [ ] Review queue grouped by reason with source trace and suggestions.
-- [ ] Admin accept/edit/discard/create-client/alias and bulk resolution.
-- [ ] Manual supersession of correction emails to protect totals.
+- [x] Review queue grouped by reason with source trace and suggestions.
+- [x] Admin accept/edit/discard/create-client/alias and bulk resolution. _(Client creation still returns 500 instead of 400/409 on a duplicate.)_
+- [x] Manual supersession of correction emails to protect totals. _(Subject hint is advisory only.)_
 - [ ] Client and category merges with repointing, no chains and audit.
 - [ ] Append-only entry/config/AI-key audit without secret payloads.
 - [ ] Delete one email and all derived content/object keys, with durable cleanup.
@@ -83,7 +83,7 @@ gates at the owner's request; the full PRD remains open.
 - [x] Usable synthetic demo: sign-in, sample ingestion, overview, grouped hours,
       review confirm/discard, client creation, and settings.
 - [ ] Verify real owner/admin Google sign-in with credentials.
-- [ ] Live ingestion health and source trace in review queue.
+- [ ] Live ingestion health and source trace in review queue. _(Partial: source trace, suggestions and bulk client assignment are in the review queue; ingestion health is not.)_
 - [ ] Detailed client, employee and category dashboards.
 - [ ] Drill-down, pending coverage, Q&A and summaries.
 - [ ] End-to-end accessibility and performance tests.

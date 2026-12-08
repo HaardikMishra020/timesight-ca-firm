@@ -4,6 +4,8 @@ import { DatabaseModule } from './database/database.module';
 import { AuthModule } from './auth/auth.module';
 import { ReportsModule } from './reports/reports.module';
 import { ReviewModule } from './review/review.module';
+import { EmailsModule } from './emails/emails.module';
+import { AdminModule } from './admin/admin.module';
 import { SettingsModule } from './settings/settings.module';
 import { ReferenceController } from './reference.controller';
 import { DemoController } from './demo.controller';
@@ -24,6 +26,8 @@ import { AiModule } from './ai/ai.module';
     IngestionModule,
     ReportsModule,
     ReviewModule,
+    EmailsModule,
+    AdminModule,
     SettingsModule,
   ],
   controllers: [HealthController, ReferenceController, DemoController],

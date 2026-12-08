@@ -540,6 +540,55 @@ label {
   grid-template-columns: 1.2fr 1.2fr 0.6fr 0.8fr;
   gap: 12px;
 }
+.review-head p.source {
+  margin-top: 3px;
+}
+.review-head a {
+  color: var(--green);
+  font-weight: 700;
+}
+.suggestion {
+  margin: -8px 0 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.reason-filter,
+.candidates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 14px;
+}
+.reason-filter button,
+.candidates button {
+  border: 1px solid var(--line);
+  background: var(--white);
+  color: var(--ink);
+  border-radius: 99px;
+  padding: 5px 11px;
+  font-size: 12px;
+  text-transform: capitalize;
+  cursor: pointer;
+}
+.reason-filter button.active,
+.candidates button.active {
+  background: var(--mint);
+  border-color: var(--green);
+  color: var(--green-dark);
+  font-weight: 700;
+}
+.reason-filter span,
+.candidates span {
+  color: var(--muted);
+  margin-left: 3px;
+}
+.apply-all {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 12px;
+}
 .review-actions {
   display: flex;
   gap: 7px;
