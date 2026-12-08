@@ -580,7 +580,9 @@ integration('client/category merges and email deletion on PostgreSQL', () => {
       );
       expect(history.rowCount).toBe(1);
 
-      expect(await drain()).toEqual([expect.objectContaining({ emailId: original, kept: 1, entries: 1 })]);
+      // The restored row was auto-confirmed, so the requeued run re-creates it; totals do not change.
+      expect(await drain()).toEqual([expect.objectContaining({ emailId: original, kept: 0, entries: 2 })]);
+      expect(await reportMinutes('client_id', [client])).toBe(before - 120);
       const rows = await entries(original);
       expect(rows.filter((row) => row.status === 'confirmed').map((row) => row.minutes)).toEqual([180]);
       expect(rows.filter((row) => row.status === 'needs_review')).toHaveLength(1);

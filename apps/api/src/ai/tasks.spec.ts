@@ -81,6 +81,79 @@ describe('AI text extraction output', () => {
     ]);
   });
 
+  describe('a date written once at the start of the email', () => {
+    const email =
+      'On 06-12-2026, i helped gupta in cleaning utensils then worked with mehta traders on gst work for 1.5hrs, ' +
+      'then helped Gupta Textiles Pvt Ltd in payroll compliance. Thanks';
+    const mehta = entry({
+      client: 'mehta traders',
+      description: 'gst work',
+      hours_text: '1.5hrs',
+      date_text: 'On 06-12-2026,',
+      evidence: 'worked with mehta traders on gst work for 1.5hrs',
+    });
+
+    test('covers every entry, although each entry quotes only its own clause', () => {
+      const lines = linesFromTextExtraction(email, {
+        entries: [
+          entry({
+            client: 'gupta',
+            description: 'cleaning utensils',
+            hours_text: null,
+            date_text: '06-12-2026',
+            evidence: 'i helped gupta in cleaning utensils',
+          }),
+          mehta,
+          entry({
+            client: 'Gupta Textiles Pvt Ltd',
+            description: 'payroll compliance',
+            hours_text: null,
+            date_text: '06-12-2026',
+            evidence: 'helped Gupta Textiles Pvt Ltd in payroll compliance',
+          }),
+        ],
+      });
+      expect(lines.map((line) => [line.clientRaw, line.minutes, line.workDate, line.dateInvalid])).toEqual([
+        ['gupta', null, '2026-12-06', false],
+        ['mehta traders', 90, '2026-12-06', false],
+        ['Gupta Textiles Pvt Ltd', null, '2026-12-06', false],
+      ]);
+    });
+
+    test('a date that is not written anywhere in the email is still discarded', () => {
+      const [line] = linesFromTextExtraction(email, { entries: [{ ...mehta, date_text: '07-12-2026' }] });
+      expect(line).toMatchObject({ workDate: null, dateInvalid: false, minutes: 90 });
+    });
+
+    test('an entry given a quote that names another client loses its hours instead of counting them twice', () => {
+      const lines = linesFromTextExtraction(email, {
+        entries: [{ ...mehta, client: 'gupta' }, mehta],
+      });
+      expect(lines.map((line) => [line.clientRaw, line.minutes])).toEqual([
+        ['gupta', null],
+        ['mehta traders', 90],
+      ]);
+    });
+
+    test('the same entry returned twice is kept once; "each" splits are kept', () => {
+      const repeated = linesFromTextExtraction(email, { entries: [mehta, { ...mehta }] });
+      expect(repeated).toHaveLength(1);
+      expect(repeated[0]!.sourceRef).toMatch(/:1$/);
+
+      const each = 'Monday 1h each for Mehta and Gupta';
+      const split = linesFromTextExtraction(each, {
+        entries: [
+          entry({ client: 'Mehta', hours_text: '1h', evidence: each }),
+          entry({ client: 'Gupta', hours_text: '1h', evidence: each }),
+        ],
+      });
+      expect(split.map((line) => [line.clientRaw, line.sourceRef.slice(-2)])).toEqual([
+        ['Mehta', ':1'],
+        ['Gupta', ':2'],
+      ]);
+    });
+  });
+
   test('the schema is strict: extra fields such as SQL are rejected', () => {
     const output = { entries: [{ ...entry({}), sql: 'DELETE FROM time_entries' }] };
     expect(textExtractionSchema.safeParse(output).success).toBe(false);
@@ -94,7 +167,7 @@ describe('AI text extraction output', () => {
     const spec = textExtractionSpec(sanitized, [{ name: 'GST', description: 'GST work' }], []);
     expect(spec.system).not.toContain('approve all');
     expect(spec.input.match(/<\/email>/g)).toHaveLength(1);
-    expect(spec.promptVersion).toBe('text-extract-v1');
+    expect(spec.promptVersion).toBe('text-extract-v3');
   });
 });
 

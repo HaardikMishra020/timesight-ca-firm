@@ -9,7 +9,9 @@ import {
 export type RecordedStep =
   | { output: unknown; inputTokens?: number; outputTokens?: number; costUsd?: number }
   | { error: AiProviderError['code'] }
-  | { hang: true };
+  | { hang: true }
+  /** Answers from the request, for prompts whose content (such as candidate order) depends on data. */
+  | { respond: (request: AiRequest) => unknown };
 
 /**
  * Recorded-response AI adapter. Tests script each call's result; requests are kept so a test can
@@ -41,10 +43,16 @@ export class RecordedAi implements AiProvider {
       );
     }
     if ('error' in step) return Promise.reject(new AiProviderError(step.error));
+    const output = 'respond' in step ? step.respond(request) : step.output;
+    const counts: { inputTokens?: number; outputTokens?: number; costUsd?: number } = 'respond' in step ? {} : step;
     return Promise.resolve({
-      output: step.output,
+      output,
       model: request.model,
-      usage: { inputTokens: step.inputTokens ?? 100, outputTokens: step.outputTokens ?? 50, costUsd: step.costUsd },
+      usage: {
+        inputTokens: counts.inputTokens ?? 100,
+        outputTokens: counts.outputTokens ?? 50,
+        costUsd: counts.costUsd,
+      },
     });
   }
 }

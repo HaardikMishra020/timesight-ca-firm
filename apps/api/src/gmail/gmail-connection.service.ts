@@ -59,11 +59,15 @@ export class GmailConnectionService {
     if (flow.state !== state || flow.actorId !== actorId || !(flow.expiresAt > Date.now())) throw invalid();
   }
 
-  begin(actorId: string) {
+  /** Google opens on the signed-in Admin's own account; they can still pick the firm mailbox. */
+  async begin(actorId: string) {
     const flow = { state: randomBytes(32).toString('base64url'), actorId, expiresAt: Date.now() + 600_000 };
     const cookie = this.sign(flow);
+    const actor = await this.database.pool.query<{ email: string }>('SELECT email FROM app_users WHERE id=$1', [
+      actorId,
+    ]);
     try {
-      return { url: this.api.authorizationUrl(flow.state), cookie };
+      return { url: this.api.authorizationUrl(flow.state, actor.rows[0]?.email), cookie };
     } catch (error) {
       throw toHttp(error);
     }

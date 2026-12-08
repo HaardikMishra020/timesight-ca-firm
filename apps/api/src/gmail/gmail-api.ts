@@ -23,7 +23,8 @@ export type MessagePage = { messageIds: string[]; nextPageToken?: string };
  * recorded-response fake. Methods return `null` where Gmail answers 404.
  */
 export interface GmailApi {
-  authorizationUrl(state: string): string;
+  /** `loginHint` pre-selects that Google account on the consent screen. */
+  authorizationUrl(state: string, loginHint?: string): string;
   exchangeCode(code: string): Promise<{ accessToken: string; refreshToken?: string }>;
   accessToken(refreshToken: string): Promise<string>;
   revoke(refreshToken: string): Promise<void>;
@@ -45,9 +46,10 @@ export class GoogleGmailApi implements GmailApi {
     return new OAuth2Client(id, secret, redirect);
   }
 
-  authorizationUrl(state: string) {
+  authorizationUrl(state: string, loginHint?: string) {
     return this.oauth().generateAuthUrl({
       access_type: 'offline',
+      ...(loginHint ? { login_hint: loginHint } : {}),
       prompt: 'consent',
       include_granted_scopes: false,
       state,

@@ -14,6 +14,12 @@ export type ExtractedLine = {
   workDate: string | null;
   /** Content had a date that could not be read. */
   dateInvalid: boolean;
+  /** A relative date as written ("yesterday", "last Friday"), resolved later against the sent date. */
+  relativeDate?: string;
+  /** A client chosen by the AI among deterministic candidates; used only when matching is unsure. */
+  clientHint?: { clientId: string; confidence: number };
+  /** Two or more clients fit the name equally (for example "Patel" with two Patel clients). */
+  clientTied?: boolean;
   /** Model-reported field confidence (AI paths only); combined with matching confidence by minimum. */
   aiConfidence?: { client: number; category: number; hours: number };
 };

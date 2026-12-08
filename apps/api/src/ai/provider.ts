@@ -5,7 +5,15 @@
  */
 export type AiTask = RoutableTask | 'connection_test';
 /** Tasks an Admin can route to a connection, and what each needs from the model (PRD B-5). */
-export const ROUTABLE_TASKS = ['text_extraction', 'layout_mapping', 'qa_planning', 'qa_answer', 'summary'] as const;
+export const ROUTABLE_TASKS = [
+  'text_extraction',
+  'layout_mapping',
+  'client_matching',
+  'category_classification',
+  'qa_planning',
+  'qa_answer',
+  'summary',
+] as const;
 export type RoutableTask = (typeof ROUTABLE_TASKS)[number];
 export type AiCapability = 'structured_output';
 

@@ -45,18 +45,25 @@ async function inTransaction<T>(pool: Pool, work: (client: PoolClient) => Promis
 }
 
 /**
- * Before a new run inserts entries: earlier pending rows become `superseded` by this run, and
- * confirmed rows are protected. Returns the protected source refs (their lines are not re-inserted,
- * so a confirmed entry is never duplicated) and the superseded IDs for successor links.
+ * Before a new run inserts entries: earlier pending rows and rows the system auto-confirmed become
+ * `superseded` by this run, so a better parser, prompt or model can replace an automatic mistake.
+ * Rows an Admin confirmed or corrected are protected (ADR: keep admin-confirmed entries unchanged).
+ * Returns the protected source refs (their lines are not re-inserted, so a confirmed entry is never
+ * duplicated) and the superseded IDs for successor links.
  */
 export async function supersedePending(client: Queryable, emailId: string, runId: string) {
   const confirmed = await client.query<{ source_ref: string }>(
-    "SELECT source_ref FROM time_entries WHERE email_id=$1 AND status='confirmed'",
+    "SELECT source_ref FROM time_entries WHERE email_id=$1 AND status='confirmed' AND confirmation_source='admin'",
     [emailId],
   );
-  const superseded = await client.query<{ id: string }>(
-    `UPDATE time_entries SET status='superseded',superseded_in_run_id=$2,version=version+1,updated_at=now()
-     WHERE email_id=$1 AND status='needs_review' RETURNING id`,
+  const superseded = await client.query<{ id: string; before_status: string }>(
+    `WITH target AS (
+       SELECT id,status FROM time_entries
+       WHERE email_id=$1 AND (status='needs_review' OR (status='confirmed' AND confirmation_source='auto'))
+       FOR UPDATE)
+     UPDATE time_entries e SET status='superseded',superseded_in_run_id=$2,version=e.version+1,updated_at=now()
+     FROM target WHERE e.id=target.id
+     RETURNING e.id,target.status AS before_status`,
     [emailId, runId],
   );
   const ids = superseded.rows.map((row) => row.id);
@@ -67,10 +74,10 @@ export async function supersedePending(client: Queryable, emailId: string, runId
     );
     await client.query(
       `INSERT INTO entry_audit_log(id,entry_id,actor_type,action,before_json,after_json)
-       SELECT gen_random_uuid(),id,'system','reprocess_supersede','{"status":"needs_review"}'::jsonb,
-              jsonb_build_object('status','superseded','runId',$2::text)
-       FROM unnest($1::uuid[]) AS id`,
-      [ids, runId],
+       SELECT gen_random_uuid(),row.id,'system','reprocess_supersede',jsonb_build_object('status',row.status),
+              jsonb_build_object('status','superseded','runId',$3::text)
+       FROM unnest($1::uuid[],$2::text[]) AS row(id,status)`,
+      [ids, superseded.rows.map((row) => row.before_status), runId],
     );
   }
   return { protectedRefs: new Set(confirmed.rows.map((row) => row.source_ref)), supersededIds: ids };

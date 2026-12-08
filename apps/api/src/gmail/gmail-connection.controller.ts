@@ -20,7 +20,7 @@ export class GmailConnectionController {
   @Get('start')
   @ApiOperation({ summary: 'Start the read-only Gmail grant for the firm mailbox (Admin); redirects to Google' })
   async start(@Req() request: AuthenticatedRequest, @Res() reply: FastifyReply) {
-    const flow = this.gmail.begin(request.user!.id);
+    const flow = await this.gmail.begin(request.user!.id);
     reply.setCookie('timesight_gmail_flow', flow.cookie, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
@@ -28,7 +28,7 @@ export class GmailConnectionController {
       path: '/gmail/connection',
       maxAge: 600,
     });
-    return reply.redirect(flow.url);
+    return reply.redirect(flow.url, 302);
   }
 
   @Get('callback')
@@ -41,7 +41,7 @@ export class GmailConnectionController {
   ) {
     await this.gmail.complete(code, state, request.cookies?.timesight_gmail_flow, request.user!.id);
     reply.clearCookie('timesight_gmail_flow', { path: '/gmail/connection' });
-    return reply.redirect(process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000');
+    return reply.redirect(process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000', 302);
   }
 
   @Post('disconnect')

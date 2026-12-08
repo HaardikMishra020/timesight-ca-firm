@@ -926,6 +926,48 @@ function SampleForm({ employees, onAdded }: { employees: Named[]; onAdded: () =>
   );
 }
 
+/** Why a part scored what it did, in words a reviewer can act on. */
+function confidenceNote(part: 'client' | 'category' | 'hours', score: number, entry: Review) {
+  const codes = new Set(entry.reasons.map((reason) => reason.code));
+  if (part === 'client') {
+    if (score === 0) {
+      if (!entry.clientNameRaw) return 'none written';
+      return codes.has('ambiguous_client') ? 'several clients fit' : 'not a known client';
+    }
+    return score >= 1 ? 'exact match' : 'close or AI match';
+  }
+  if (part === 'category') {
+    if (score === 0) return 'no category fits';
+    return score >= 1 ? 'matched' : 'likely match';
+  }
+  if (score === 0) return entry.suggestion.minutes ? 'outside 1 min–16 h' : 'none written, or a range';
+  return score >= 1 ? 'as written' : 'read by AI';
+}
+
+/**
+ * The overall confidence is the lowest of the three parts, so the weakest part is highlighted:
+ * it is the one to fix.
+ */
+function ConfidenceBreakdown({ entry }: { entry: Review }) {
+  const parts = (['client', 'category', 'hours'] as const).flatMap((part) => {
+    const score = entry.confidence[part];
+    return score === null ? [] : [{ part, score }];
+  });
+  if (!parts.length) return null;
+  const lowest = Math.min(...parts.map((x) => x.score));
+  return (
+    <p className="confidence-parts" aria-label="Confidence by part">
+      {parts.map(({ part, score }) => (
+        <span key={part} className={score === lowest && lowest < 1 ? 'weakest' : undefined}>
+          <b>{part[0]!.toUpperCase() + part.slice(1)}</b> {percent(score)}{' '}
+          <small>{confidenceNote(part, score, entry)}</small>
+        </span>
+      ))}
+      <small className="rule">Overall is the lowest part.</small>
+    </p>
+  );
+}
+
 function ReviewCard({
   entry,
   refs,
@@ -1028,6 +1070,7 @@ function ReviewCard({
         {suggestion.minutes ? `${hours(suggestion.minutes)} h` : 'no hours'} · {suggestion.workDate ?? 'no date'}
         {suggestion.workDateInferred ? ' (sent date)' : ''} — confidence {percent(entry.confidence.overall)}
       </p>
+      <ConfidenceBreakdown entry={entry} />
       {candidates.length > 0 && (
         <div className="candidates" aria-label="Closest known clients">
           {candidates.map((candidate) => (

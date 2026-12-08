@@ -20,6 +20,28 @@ export function minuteForms(minutes: number): string[] {
   return [minutes, hours, Math.round(hours), Number(hours.toFixed(1)), Number(hours.toFixed(2))].map(String);
 }
 
+const HOUR_UNIT = /^(h|hr|hrs|hour|hours)$/i;
+const DURATION = /(\d+(?:[.,]\d+)*)\s*(hours?|hrs?|h|minutes?|mins?|m)\b/gi;
+
+/**
+ * Durations written with a unit must match a figure in that unit: "135 hours" is rejected when
+ * 135 is a minutes figure, even though the bare number 135 is in the facts. Returns the offending
+ * phrases.
+ */
+export function durationMismatches(text: string, minuteFigures: Iterable<number>): string[] {
+  const hours = new Set<string>();
+  const minutes = new Set<string>();
+  for (const figure of minuteFigures) {
+    minutes.add(String(figure));
+    minuteForms(figure)
+      .slice(1)
+      .forEach((form) => hours.add(form));
+  }
+  return [...text.matchAll(DURATION)]
+    .filter(([, number, unit]) => !(HOUR_UNIT.test(unit!) ? hours : minutes).has(canonicalNumber(number!)))
+    .map(([phrase]) => phrase);
+}
+
 /** Every number written in some text (labels, dates, names) is allowed back as-is. */
 export function allowNumbersFrom(allowed: Set<string>, ...texts: Array<string | null | undefined>) {
   for (const text of texts) if (text) for (const number of numbersIn(text)) allowed.add(number);

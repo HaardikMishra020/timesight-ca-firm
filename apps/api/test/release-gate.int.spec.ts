@@ -82,6 +82,11 @@ integration('release gate: OpenAPI and secret scan through the HTTP API', () => 
       ENCRYPTION_KEYS_JSON: JSON.stringify(keys),
       OBJECT_STORE_DIR: directory,
       DEMO_MODE: 'false',
+      // Placeholder OAuth client so the redirect routes can build Google URLs; nothing calls Google.
+      GOOGLE_CLIENT_ID: 'gate-client.apps.googleusercontent.com',
+      GOOGLE_CLIENT_SECRET: 'gate-client-secret',
+      GOOGLE_REDIRECT_URI: 'http://localhost/auth/google/callback',
+      GOOGLE_GMAIL_REDIRECT_URI: 'http://localhost/gmail/connection/callback',
     };
     pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL });
     const envelope = new EnvelopeService(new EnvironmentKeyProvider(env));
@@ -214,6 +219,20 @@ integration('release gate: OpenAPI and secret scan through the HTTP API', () => 
       .join('\n')
       .match(/@(Get|Post|Put|Patch|Delete)\(/g);
     expect(operations).toHaveLength(declared!.length);
+  });
+
+  // Nest sets status 200 before a @Res() handler runs, and Fastify's reply.redirect keeps a status
+  // that is already set, so a redirect without an explicit code reached browsers as a blank 200.
+  test('Google sign-in and Gmail grant start with a real 302 redirect to Google', async () => {
+    for (const [url, cookie] of [
+      ['/auth/google/start', ''],
+      ['/gmail/connection/start', `timesight_session=${session}`],
+    ] as const) {
+      const response = await fetch(`${base}${url}`, { redirect: 'manual', headers: cookie ? { cookie } : {} });
+      expect({ url, status: response.status }).toEqual({ url, status: 302 });
+      expect(new URL(response.headers.get('location')!).host).toBe('accounts.google.com');
+      expect(response.headers.get('set-cookie')).toMatch(/HttpOnly/i);
+    }
   });
 
   test('responses, logs and audit JSON never contain secrets, tax IDs or raw email content', async () => {

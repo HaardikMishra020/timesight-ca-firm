@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { decideConfirmation } from '../domain/confirmation';
-import { firmToday, resolveWorkDate } from '../domain/dates';
+import { firmToday, relativeDate, resolveWorkDate } from '../domain/dates';
 import type { ExtractedLine } from '../extraction/types';
 import { loadCategories, matchCategory, matchClient, type CategoryMatch, type ClientMatch } from './matching';
 
@@ -19,6 +19,10 @@ export type ResolvedLine = Omit<ExtractedLine, 'workDate'> & { workDate: string 
 
 export function resolveLineDate(line: ExtractedLine, sentAt: Date, timezone: string): ResolvedLine {
   if (line.workDate) return { ...line, workDateInferred: false };
+  if (line.relativeDate) {
+    const resolved = relativeDate(line.relativeDate, resolveWorkDate(null, sentAt, timezone).date);
+    if (resolved) return { ...line, workDate: resolved, workDateInferred: false };
+  }
   if (line.dateInvalid) return { ...line, workDate: null, workDateInferred: false };
   return { ...line, workDate: resolveWorkDate(null, sentAt, timezone).date, workDateInferred: true };
 }
@@ -28,7 +32,26 @@ export async function insertEntries(client: PoolClient, context: EntryContext, l
   const categories = await loadCategories(client);
   let pending = 0;
   for (const line of lines) {
-    const clientMatch = await matchClient(client, line.clientRaw);
+    let clientMatch = await matchClient(client, line.clientRaw);
+    // A spelling match is not a choice when the written name fits several clients equally.
+    if (line.clientTied && clientMatch.outcome === 'fuzzy') {
+      clientMatch = { ...clientMatch, clientId: null, confidence: 0, outcome: 'ambiguous' };
+    }
+    const hint = line.clientHint;
+    // An AI pick is used only where spelling rules were unsure, and only for a client still active.
+    if (
+      hint &&
+      clientMatch.outcome !== 'ambiguous' &&
+      (!clientMatch.clientId || clientMatch.confidence < hint.confidence)
+    ) {
+      const active = await client.query(
+        'SELECT 1 FROM clients WHERE id=$1 AND active=true AND merged_into_id IS NULL',
+        [hint.clientId],
+      );
+      if (active.rowCount) {
+        clientMatch = { ...clientMatch, clientId: hint.clientId, confidence: hint.confidence, outcome: 'ai' };
+      }
+    }
     const categoryMatch = await matchCategory(client, line, categories);
     const clientId = clientMatch.clientId;
     const categoryId = categoryMatch.categoryId;
@@ -61,7 +84,7 @@ export async function insertEntries(client: PoolClient, context: EntryContext, l
       employeeDayMinutes: dayMinutes,
       sentDateInferred: line.workDateInferred,
       dateInvalid: line.dateInvalid,
-      clientAmbiguous: clientMatch.outcome === 'ambiguous',
+      clientAmbiguous: clientMatch.outcome === 'ambiguous' || (!clientId && line.clientTied === true),
       todayDate: today,
     });
     if (decision.status === 'needs_review') pending++;

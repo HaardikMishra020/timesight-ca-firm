@@ -30,7 +30,7 @@ export class AuthController {
       path: '/auth/google',
       maxAge: 600,
     });
-    return reply.redirect(flow.url);
+    return reply.redirect(flow.url, 302);
   }
 
   @Get('google/callback')
@@ -51,7 +51,7 @@ export class AuthController {
       path: '/',
       maxAge: 8 * 60 * 60,
     });
-    return reply.redirect(process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000');
+    return reply.redirect(process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000', 302);
   }
 
   @Post('demo')

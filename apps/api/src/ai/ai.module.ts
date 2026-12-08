@@ -1,13 +1,18 @@
 import { Global, Module } from '@nestjs/common';
 import { AiController } from './ai.controller';
 import { AiGateway } from './ai-gateway';
+import { groqProvider, openAiCompatibleProvider } from './openai-compatible';
 import { AI_PROVIDER_FACTORIES, type AiProviderFactories } from './provider';
 
 /**
- * No vendor adapter is registered until the firm approves a provider (T16). Until then every AI
- * task reports `AI_NOT_CONFIGURED`/`AI_PROVIDER_UNSUPPORTED` and the deterministic paths still run.
+ * Installed adapters. Groq and generic OpenAI-compatible services share one Chat Completions
+ * adapter; other provider types report `AI_PROVIDER_UNSUPPORTED` until an adapter is added, and
+ * the deterministic paths still run without any AI.
  */
-const factories: AiProviderFactories = new Map();
+const factories: AiProviderFactories = new Map([
+  ['groq', groqProvider],
+  ['openai_compatible', openAiCompatibleProvider],
+]);
 
 @Global()
 @Module({

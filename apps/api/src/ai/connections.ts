@@ -20,6 +20,7 @@ export const PROVIDER_TYPES = [
   'gemini',
   'azure_openai',
   'mistral',
+  'groq',
   'openai_compatible',
 ] as const;
 export type ProviderType = (typeof PROVIDER_TYPES)[number];
@@ -28,6 +29,8 @@ export type ProviderType = (typeof PROVIDER_TYPES)[number];
 export const TASK_REQUIREMENTS: Record<RoutableTask, AiCapability[]> = {
   text_extraction: ['structured_output'],
   layout_mapping: ['structured_output'],
+  client_matching: ['structured_output'],
+  category_classification: ['structured_output'],
   qa_planning: ['structured_output'],
   qa_answer: ['structured_output'],
   summary: ['structured_output'],

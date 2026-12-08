@@ -1,4 +1,4 @@
-import { canonicalNumber, minuteForms, numbersIn, unknownNumbers } from '../ai/numbers';
+import { canonicalNumber, durationMismatches, minuteForms, numbersIn, unknownNumbers } from '../ai/numbers';
 import { compileQaQuery } from '../domain/report-query';
 import { planPeriod, qaPlanSchema, qaPlanSpec, type QaPlan } from './plan';
 import { filtersText, templateAnswer } from './qa.service';
@@ -10,6 +10,7 @@ const base: QaPlan = {
   client: null,
   employee: null,
   category: null,
+  other_filters: [],
   status: 'confirmed',
   period: null,
 };
@@ -31,6 +32,10 @@ describe('Q&A plan validation', () => {
     expect(qaPlanSchema.safeParse({ ...base, metric: 'SUM(minutes); DELETE FROM emails' }).success).toBe(false);
     expect(qaPlanSchema.safeParse({ ...base, group_by: 'description' }).success).toBe(false);
     expect(qaPlanSchema.safeParse({ ...base, status: 'discarded' }).success).toBe(false);
+    // Reviewed plans written before other_filters existed still parse, with nothing extra to filter.
+    const older: Partial<QaPlan> = { ...base };
+    delete older.other_filters;
+    expect(qaPlanSchema.parse(older).other_filters).toEqual([]);
     expect(
       qaPlanSchema.safeParse({ ...base, period: { ...period({ type: 'preset', preset: 'this_month' }), sql: 'x' } })
         .success,
@@ -95,6 +100,27 @@ describe('Q&A periods are computed in code', () => {
     );
   });
 
+  test('relative days and "last N days" are single firm-calendar days counted back from today', () => {
+    // "day before yesterday" once had no period type, fell back to the financial year and reported it.
+    expect(planPeriod({ ...base, period: period({ type: 'day', days_ago: 2 }) }, today, 4)).toEqual({
+      from: '2026-12-06',
+      toExclusive: '2026-12-07',
+      label: 'day before yesterday',
+    });
+    expect(planPeriod({ ...base, period: period({ type: 'day', days_ago: 0 }) }, today, 4)).toMatchObject({
+      from: '2026-12-08',
+      label: 'today',
+    });
+    expect(planPeriod({ ...base, period: period({ type: 'day', days_ago: 10 }) }, today, 4).label).toBe('10 days ago');
+    expect(planPeriod({ ...base, period: period({ type: 'last_days', days: 7 }) }, today, 4)).toEqual({
+      from: '2026-12-02',
+      toExclusive: '2026-12-09',
+      label: 'last 7 days',
+    });
+    expect(qaPlanSchema.safeParse({ ...base, period: period({ type: 'day' }) }).success).toBe(false);
+    expect(qaPlanSchema.safeParse({ ...base, period: period({ type: 'last_days', days: 0 }) }).success).toBe(false);
+  });
+
   test('explicit ranges are inclusive in the question and half-open in SQL, at most three years', () => {
     expect(
       planPeriod(
@@ -146,6 +172,16 @@ describe('number post-check', () => {
     const allowed = new Set(['12.5', '2026']);
     expect(unknownNumbers('12.5 hours in 2026', allowed)).toEqual([]);
     expect(unknownNumbers('about 99 hours', allowed)).toEqual(['99']);
+  });
+
+  test('a duration must be written in the unit of its figure', () => {
+    // 135 minutes = 2.25 h.
+    expect(durationMismatches('Parth spent 135 hours on Mehta', [135])).toEqual(['135 hours']);
+    expect(durationMismatches('Parth spent 2.25 hours (135 minutes), about 2.3 h', [135])).toEqual([]);
+    expect(durationMismatches('2.25 minutes', [135])).toEqual(['2.25 minutes']);
+    // Non-durations are left to the plain number check.
+    expect(durationMismatches('over 12 months, 3 members, 2 entries', [135])).toEqual([]);
+    expect(durationMismatches('5.5h across 4 entries', [330, 90])).toEqual([]);
   });
 });
 

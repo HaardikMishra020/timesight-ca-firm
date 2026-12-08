@@ -13,7 +13,7 @@ import {
 } from '../domain/periods';
 import { QA_GROUPS, QA_METRICS } from '../domain/report-query';
 
-export const QA_PROMPT_VERSIONS = { plan: 'qa-plan-v1', answer: 'qa-answer-v1' } as const;
+export const QA_PROMPT_VERSIONS = { plan: 'qa-plan-v3', answer: 'qa-answer-v2' } as const;
 export const MAX_QUESTION_CHARS = 500;
 
 const name = z.string().trim().min(1).max(120).nullable();
@@ -33,16 +33,22 @@ export const qaPlanSchema = z
     client: name,
     employee: name,
     category: name,
+    /** Restrictions the plan cannot express (a project, place, weekday...). Any here stops the answer. */
+    other_filters: z.array(z.string().trim().min(1).max(80)).max(5).default([]),
     status: z.enum(['confirmed', 'pending', 'all']).nullable(),
     period: z
       .object({
-        type: z.enum(['preset', 'month', 'financial_quarter', 'financial_year', 'range']),
+        type: z.enum(['preset', 'day', 'last_days', 'month', 'financial_quarter', 'financial_year', 'range']),
         preset: z.enum(PERIOD_PRESETS).nullable(),
         year: int,
         month: int,
         quarter: int,
         from: z.iso.date().nullable(),
         to_inclusive: z.iso.date().nullable(),
+        /** type "day": 0 = today, 1 = yesterday, 2 = the day before yesterday. */
+        days_ago: z.number().int().nullish(),
+        /** type "last_days": the last N days including today. */
+        days: z.number().int().nullish(),
       })
       .strict()
       .nullable(),
@@ -58,6 +64,11 @@ export const qaPlanSchema = z
       if (!ok) context.addIssue({ code: 'custom', message, path: ['period'] });
     };
     if (period.type === 'preset') need(period.preset !== null, 'A preset period needs a preset');
+    if (period.type === 'day') {
+      need(period.days_ago != null && period.days_ago >= 0 && period.days_ago <= 366, 'A day needs days_ago 0-366');
+    }
+    if (period.type === 'last_days')
+      need(period.days != null && period.days >= 1 && period.days <= 366, 'last_days needs days 1-366');
     if (period.type === 'month') need(period.month !== null, 'A month period needs a month');
     if (period.type === 'financial_quarter') need(period.quarter !== null, 'A quarter period needs a quarter');
     if (period.type === 'range') {
@@ -79,15 +90,23 @@ const PLAN_SYSTEM = [
   'metric: total_hours, entry_count, distinct_clients or distinct_employees.',
   'group_by: null, client, employee, category, week or month ("which client", "per employee", "by month").',
   'client, employee, category: the names exactly as written in the question, or null. Do not correct or expand them.',
+  'Any activity, task or type of work the question restricts to is a category, even if it does not sound like',
+  '  accounting work ("GST work" -> "GST work", "golfing" -> "golfing").',
+  'other_filters: every other restriction in the question that is not a client, employee, category, status or period',
+  '  (a project, location, weekday, billable or not, words in descriptions), as written; [] if none.',
+  'Never drop a restriction: put each one in client, employee, category or other_filters.',
   'status: "pending" only if the question asks about entries awaiting review, "all" if it asks for both, else "confirmed".',
   'period: null if the question names no period. Otherwise one of:',
   '  {type:"preset", preset}: this_week, last_week, this_month, last_month, this_quarter, previous_quarter,',
   '    this_financial_year, previous_financial_year ("last quarter" = previous_quarter, "this FY" = this_financial_year).',
+  '  {type:"day", days_ago}: one day relative to today: today 0, yesterday 1, day before yesterday 2, "5 days ago" 5.',
+  '  {type:"last_days", days}: the last N days including today ("last 7 days" = 7, "past fortnight" = 14).',
   '  {type:"month", month 1-12, year or null if not stated}.',
   '  {type:"financial_quarter", quarter 1-4, year = the calendar year the financial year starts in, or null}.',
   '  {type:"financial_year", year = the calendar year it starts in, or null}. "FY 2025-26" starts in 2025.',
   '  {type:"range", from, to_inclusive} only for explicit calendar dates written in the question (YYYY-MM-DD).',
-  'Set unused period fields to null.',
+  'Set unused period fields to null. If the question names a time you cannot express with these (a weekday,',
+  '  "last Diwali", "the busy season"), set period to null and put that time in other_filters. Never drop it.',
 ].join('\n');
 
 /** Keeps the question inside its data block. */
@@ -117,6 +136,17 @@ export function planPeriod(plan: QaPlan, today: string, fyStartMonth: number): P
   switch (period.type) {
     case 'preset':
       return resolvePeriod(period.preset!, today, fyStartMonth);
+    case 'day': {
+      const date = addDays(today, -period.days_ago!);
+      const label = ['today', 'yesterday', 'day before yesterday'][period.days_ago!] ?? `${period.days_ago} days ago`;
+      return { from: date, toExclusive: addDays(date, 1), label };
+    }
+    case 'last_days':
+      return {
+        from: addDays(today, 1 - period.days!),
+        toExclusive: addDays(today, 1),
+        label: `last ${period.days} days`,
+      };
     case 'month': {
       const thisYear = Number(today.slice(0, 4));
       const year = period.year ?? (period.month! <= Number(today.slice(5, 7)) ? thisYear : thisYear - 1);

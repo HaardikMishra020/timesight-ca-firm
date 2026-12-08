@@ -233,6 +233,7 @@ integration('pilot metrics and golden-set evaluation on PostgreSQL', () => {
       client: names.alpha,
       employee: null,
       category: null,
+      other_filters: [],
       status: 'confirmed',
       period: {
         type: 'range',

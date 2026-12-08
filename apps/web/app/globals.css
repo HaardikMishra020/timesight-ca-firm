@@ -552,6 +552,31 @@ label {
   font-size: 12px;
   color: var(--muted);
 }
+.confidence-parts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: -6px 0 14px;
+  font-size: 12px;
+}
+.confidence-parts span {
+  background: var(--mint);
+  color: var(--ink);
+  padding: 4px 8px;
+  border-radius: 5px;
+}
+.confidence-parts span.weakest {
+  background: var(--amber-bg);
+  color: #78521e;
+}
+.confidence-parts span small {
+  color: inherit;
+  opacity: 0.8;
+}
+.confidence-parts .rule {
+  color: var(--muted);
+}
 .reason-filter,
 .candidates {
   display: flex;

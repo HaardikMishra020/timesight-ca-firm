@@ -210,6 +210,8 @@ integration('AI extraction, matching and learning on PostgreSQL', () => {
       inputTokens: 321,
       outputTokens: 88,
     });
+    // "Mehta" matches no client well enough, so the AI is shown candidates; it declines them all.
+    provider.script({ output: { matches: [{ ref: 'R1', choice: null, confidence: 0.2 }] } });
     const id = await queue(mimeMessage({ from: sender, body }));
     expect(await drain()).toEqual([
       expect.objectContaining({ emailId: id, status: 'partial', entries: 2, pending: 1 }),
@@ -225,18 +227,23 @@ integration('AI extraction, matching and learning on PostgreSQL', () => {
         status: 'completed',
         provider: 'recorded',
         model: 'model-a',
-        prompt_version: 'text-extract-v1',
-        usage: ['succeeded'],
+        prompt_version: expect.stringContaining('text-extract-v3'),
+        usage: ['succeeded', 'succeeded'],
       }),
     ]);
     const usage = await pool.query(
       'SELECT input_tokens,output_tokens,provider_type_snapshot FROM ai_usage_log WHERE connection_id=$1',
       [ids.ai],
     );
-    expect(usage.rows).toEqual([{ input_tokens: 321, output_tokens: 88, provider_type_snapshot: 'recorded' }]);
-    const request = provider.requests.at(-1)!;
-    expect(request.input).toContain('- GST: ');
-    expect(request.system).not.toContain(tag);
+    expect(usage.rows).toEqual([
+      { input_tokens: 321, output_tokens: 88, provider_type_snapshot: 'recorded' },
+      { input_tokens: 100, output_tokens: 50, provider_type_snapshot: 'recorded' },
+    ]);
+    const [extraction, matching] = provider.requests.slice(-2);
+    expect(extraction!.input).toContain('- GST: ');
+    expect(extraction!.system).not.toContain(tag);
+    expect(matching!.task).toBe('client_matching');
+    expect(matching!.input).toContain(`written "Mehta ${tag}"`);
   });
 
   test('malformed AI output fails the email with a failed run that keeps every paid attempt', async () => {

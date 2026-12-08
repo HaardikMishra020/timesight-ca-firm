@@ -271,7 +271,7 @@ T13 and T14 are built and tested against synthetic fixtures and the local object
 - **Learned aliases** created by confirming entries from a deleted email are kept. They are Admin decisions, but their text came from that email.
 - **Synthetic emails:** a deleted correction cannot re-queue a synthetic original, so that original's pending lines are not rebuilt.
 - **No unmerge:** an undo is not built; the audit trail records what moved.
-- **Carried over:** client creation returns 500 on a duplicate, auto-confirmed rows are kept on reprocess, no real AI provider, no embeddings, sender spoofing, real samples and the day-first date assumption.
+- **Carried over:** client creation returns 500 on a duplicate, no real AI provider, no embeddings, sender spoofing, real samples and the day-first date assumption.
 
 **Next:** T15 (complete SQL reporting and the read-only reporting role), then T16 (AI connection management).
 

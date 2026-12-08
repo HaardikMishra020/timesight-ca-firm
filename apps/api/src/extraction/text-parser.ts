@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { parseContentDate } from '../domain/dates';
+import { isRelativeDate, parseContentDate } from '../domain/dates';
 import { parseMinutes } from '../domain/hours';
 import type { ExtractedLine } from './types';
 
@@ -31,6 +31,7 @@ export function parseTextBody(body: string): ExtractedLine[] {
     const occurrence = (seen.get(hash) ?? 0) + 1;
     seen.set(hash, occurrence);
     const workDate = dateText ? parseContentDate(dateText) : null;
+    const relative = dateText && workDate === null && isRelativeDate(dateText) ? dateText.trim() : undefined;
     lines.push({
       sourceRef: `body:${hash}:${occurrence}`,
       clientRaw,
@@ -38,8 +39,28 @@ export function parseTextBody(body: string): ExtractedLine[] {
       description,
       minutes: duration ? parseMinutes(duration) : null,
       workDate,
-      dateInvalid: Boolean(dateText) && workDate === null,
+      dateInvalid: Boolean(dateText) && workDate === null && !relative,
+      ...(relative ? { relativeDate: relative } : {}),
     });
   }
   return lines;
+}
+
+/**
+ * The new part of an email: everything before a quoted reply or forwarded original, without
+ * `>`-quoted lines. Prose extraction reads only this, so an earlier message in the thread is not
+ * counted again.
+ */
+export function currentMessage(body: string): string {
+  const kept: string[] = [];
+  const lines = body.split(/\r?\n/);
+  for (const [index, rawLine] of lines.entries()) {
+    const line = rawLine.trim();
+    if (REPLY_MARKER.test(line)) break;
+    // Gmail wraps a long "On <date>, <name> <address> wrote:" header onto the next line.
+    if (/^on .+/i.test(line) && /wrote:$/i.test(`${line} ${lines[index + 1]?.trim() ?? ''}`)) break;
+    if (line.startsWith('>')) continue;
+    kept.push(rawLine);
+  }
+  return kept.join('\n').trim();
 }

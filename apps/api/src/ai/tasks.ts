@@ -1,12 +1,17 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { parseContentDate } from '../domain/dates';
+import { isRelativeDate, parseContentDate } from '../domain/dates';
 import { parseMinutes } from '../domain/hours';
 import { layoutMappingSchema, type LayoutMapping, type SheetTable } from '../extraction/sheet-parser';
 import type { ExtractedLine } from '../extraction/types';
 import type { AiCallSpec } from './ai-gateway';
 
-export const PROMPT_VERSIONS = { text: 'text-extract-v1', layout: 'layout-map-v1' } as const;
+export const PROMPT_VERSIONS = {
+  text: 'text-extract-v3',
+  layout: 'layout-map-v1',
+  clientMatch: 'client-match-v1',
+  category: 'category-classify-v1',
+} as const;
 
 const MAX_BODY_CHARS = 20_000;
 const confidence = z.number().min(0).max(1);
@@ -47,8 +52,13 @@ const TEXT_SYSTEM = [
   'client: the client name as written, or null. category: one of the listed category names, or null.',
   'hours_text: the duration exactly as written (for example "2h", "3.5 hrs", "45 min"), or null if absent.',
   'Do not convert, add up or estimate hours. Do not invent clients, dates or hours.',
-  'date_text: the work date exactly as written, or null. evidence: an exact quote from the email',
-  'containing the client and duration for this entry. Use lower confidence when unsure.',
+  'date_text: the work date exactly as written, including relative words ("today", "yesterday", "last Friday"),',
+  'or null if the email gives no date for the entry. A date written once for several entries ("On 6 Dec, I did A',
+  'then B") applies to each of them: copy it into every one. evidence: an exact quote from the email containing',
+  'the client and duration',
+  'for this entry. When one sentence covers several clients ("2 hours each on A and B"), return one entry per',
+  'client with the same evidence. Never return the same entry twice. A range ("2-3 hours") is not one duration: copy it as written.',
+  'Use lower confidence when unsure.',
 ].join('\n');
 
 /** Neutralizes tag-like text so email content cannot close the data block. */
@@ -85,31 +95,74 @@ export function textExtractionSpec(
 
 const squash = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
 
+const RANGE =
+  /\d+(?:\.\d+)?\s*(?:h|hrs?|hours?|m|mins?|minutes?)?\s*(?:-|–|to|or)\s*\d+(?:\.\d+)?\s*(?:h|hrs?|hours?|m|mins?|minutes?)\b/g;
+
+/** Whether a quoted duration is part of a range such as "2-3 hours" or "2 to 3 hrs" in the evidence. */
+export function insideRange(evidence: string, hours: string) {
+  return [...evidence.matchAll(RANGE)].some(([range]) => range.includes(hours) || hours.includes(range));
+}
+
 export class EvidenceMismatch extends Error {
   constructor() {
     super('AI_EVIDENCE_MISMATCH');
   }
 }
 
+/** "On 06-12-2026," -> "06-12-2026": the connecting word and punctuation are not part of the date. */
+const bareDate = (text: string) =>
+  text
+    .trim()
+    .replace(/^on\s+/i, '')
+    .replace(/[\s,.;:]+$/, '');
+
 /**
  * Converts validated model output into lines with deterministic hours and dates. An entry whose
- * evidence is not in the email fails the whole response. Hours or dates not present in the quoted
- * evidence are discarded, so an unsupported value goes to review instead of being trusted.
+ * evidence is not in the email fails the whole response. Hours not present in the entry's quoted
+ * evidence are discarded, so an unsupported value goes to review instead of being trusted. A date
+ * only has to appear somewhere in the email: one written once ("On 6 Dec, A then B") covers every
+ * entry after it, while the per-entry quote usually does not repeat it. Exact repeats of an entry
+ * are dropped.
  */
 export function linesFromTextExtraction(sanitizedBody: string, extraction: TextExtraction): ExtractedLine[] {
   const body = squash(sanitizedBody);
   const occurrences = new Map<string, number>();
-  return extraction.entries.map((entry) => {
+  const seen = new Set<string>();
+  const unique = extraction.entries.filter((entry) => {
+    const key = [entry.evidence, entry.client, entry.hours_text, entry.date_text, entry.description]
+      .map((value) => squash(value ?? ''))
+      .join('\u0000');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  // Several entries may share one quote ("1h each for A and B"). When the quote names some of their
+  // clients, an entry whose client it does not name was attached to the wrong clause: its hours are
+  // dropped so it goes to review instead of counting the same time twice.
+  const namesClient = (entry: TextExtraction['entries'][number]) => {
     const evidence = squash(entry.evidence);
+    return squash(entry.client ?? '')
+      .split(/[^a-z0-9]+/)
+      .some((word) => word.length >= 3 && evidence.includes(word));
+  };
+  const quoteNamesAClient = new Set(unique.filter(namesClient).map((entry) => squash(entry.evidence)));
+  return unique.map((entry) => {
+    const evidence = squash(entry.evidence);
+    const misattached = quoteNamesAClient.has(evidence) && !namesClient(entry);
     if (!evidence || !body.includes(evidence)) throw new EvidenceMismatch();
     const quoted = (value: string | null) => (value && evidence.includes(squash(value)) ? value : null);
+    const written = (value: string | null) => (value && body.includes(squash(value)) ? value : null);
     const hoursText = quoted(entry.hours_text);
-    const dateText = quoted(entry.date_text);
+    const writtenDate = written(entry.date_text);
+    const dateText = writtenDate ? bareDate(writtenDate) || null : null;
     const workDate = dateText ? parseContentDate(dateText) : null;
+    const relative = dateText && workDate === null && isRelativeDate(dateText) ? dateText.trim() : undefined;
     const hash = createHash('sha256').update(evidence).digest('hex').slice(0, 12);
     const occurrence = (occurrences.get(hash) ?? 0) + 1;
     occurrences.set(hash, occurrence);
-    const minutes = hoursText ? parseMinutes(hoursText) : null;
+    // "2-3 hours": the model may quote only "3 hours", but a range is not a duration to trust.
+    const minutes =
+      hoursText && !misattached && !insideRange(evidence, squash(hoursText)) ? parseMinutes(hoursText) : null;
     return {
       sourceRef: `body:${hash}:${occurrence}`,
       clientRaw: entry.client?.trim() ?? '',
@@ -117,7 +170,8 @@ export function linesFromTextExtraction(sanitizedBody: string, extraction: TextE
       description: entry.description.trim() || entry.evidence.trim().slice(0, 500),
       minutes,
       workDate,
-      dateInvalid: Boolean(dateText) && workDate === null,
+      dateInvalid: Boolean(dateText) && workDate === null && !relative,
+      ...(relative ? { relativeDate: relative } : {}),
       aiConfidence: {
         client: entry.confidence.client,
         category: entry.confidence.category,

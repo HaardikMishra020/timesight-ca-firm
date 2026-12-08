@@ -75,7 +75,7 @@ integration('Gmail connection, discovery and worker on PostgreSQL (recorded resp
     return files.flat();
   };
   const connect = async (code: string) => {
-    const flow = connections.begin(ids.admin);
+    const flow = await connections.begin(ids.admin);
     const state = new URL(flow.url).searchParams.get('state')!;
     return connections.complete(code, state, flow.cookie, ids.admin);
   };
@@ -124,7 +124,8 @@ integration('Gmail connection, discovery and worker on PostgreSQL (recorded resp
   });
 
   test('connect rejects a forged or mismatched state and stores nothing', async () => {
-    const flow = connections.begin(ids.admin);
+    const flow = await connections.begin(ids.admin);
+    expect(new URL(flow.url).searchParams.get('login_hint')).toBe(`${ids.admin}@x.test`);
     await expect(connections.complete('code', 'wrong-state', flow.cookie, ids.admin)).rejects.toThrow(
       UnauthorizedException,
     );

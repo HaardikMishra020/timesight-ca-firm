@@ -4,7 +4,7 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import { AiGateway, type AiCallSpec } from '../ai/ai-gateway';
 import { callInsight } from '../ai/insight-call';
-import { allowNumbersFrom, minuteForms, unknownNumbers } from '../ai/numbers';
+import { allowNumbersFrom, durationMismatches, minuteForms, unknownNumbers } from '../ai/numbers';
 import { DatabaseService } from '../database/database.module';
 import { addDays } from '../domain/periods';
 import {
@@ -186,7 +186,7 @@ export class SummariesService {
     const cached = await this.cached(request.scope, context.scopeId, context.period, facts.hash);
     if (cached) return { status: 'ok' as const, source: 'cache' as const, ...base, ...cached };
 
-    const { input, refs, allowed } = factSheet(request.scope, context.name, base.period, facts);
+    const { input, refs, allowed, minuteFigures } = factSheet(request.scope, context.name, base.period, facts);
     const spec: AiCallSpec<SummaryOutput> = {
       task: 'summary',
       promptVersion: SUMMARY_PROMPT_VERSION,
@@ -198,7 +198,7 @@ export class SummariesService {
     };
     const result = await callInsight(this.gateway, this.pool, spec);
     if (result.status === 'unavailable') return { status: 'unavailable' as const, code: result.code, ...base };
-    const problem = check(result.data, refs, allowed);
+    const problem = check(result.data, refs, allowed, minuteFigures);
     if (problem) return { status: 'rejected' as const, code: problem, ...base };
 
     const sentences = result.data.sentences.map((sentence) => ({
@@ -280,6 +280,7 @@ export function factSheet(
   facts: Facts,
 ) {
   const allowed = new Set<string>(minuteForms(facts.minutes));
+  const minuteFigures = [facts.minutes];
   allowed.add(String(facts.count));
   allowNumbersFrom(allowed, name, period.from, period.toInclusive, period.label);
   const refs = new Map<string, string>();
@@ -295,6 +296,7 @@ export function factSheet(
     );
     for (const row of rows) {
       minuteForms(row.minutes).forEach((form) => allowed.add(form));
+      minuteFigures.push(row.minutes);
       allowed.add(String(row.entry_count));
       allowNumbersFrom(allowed, row.name);
     }
@@ -312,6 +314,7 @@ export function factSheet(
       `${ref} | ${entry.work_date} | ${clean(entry.employee_name, 80)} | ${clean(entry.client_name, 80)} | ${clean(entry.category_name, 80)} | ${hours(entry.minutes)} h | "${description}"`,
     );
     minuteForms(entry.minutes).forEach((form) => allowed.add(form));
+    minuteFigures.push(entry.minutes);
     allowNumbersFrom(
       allowed,
       entry.work_date,
@@ -322,7 +325,7 @@ export function factSheet(
     );
   });
   lines.push('</facts>');
-  return { input: lines.join('\n'), refs, allowed };
+  return { input: lines.join('\n'), refs, allowed, minuteFigures };
 }
 
 /** Entry references belong in `entries`; any left in the text are removed. */
@@ -333,10 +336,18 @@ const withoutRefs = (text: string) =>
     .trim();
 
 /** Rejects output that cites an unknown entry or uses a number not in the facts. */
-export function check(output: SummaryOutput, refs: Map<string, string>, allowed: Set<string>): string | null {
+export function check(
+  output: SummaryOutput,
+  refs: Map<string, string>,
+  allowed: Set<string>,
+  minuteFigures: number[] = [],
+): string | null {
   for (const sentence of output.sentences) {
     if (sentence.entries.some((ref) => !refs.has(ref))) return 'UNKNOWN_ENTRY_REFERENCE';
-    if (unknownNumbers(withoutRefs(sentence.text), allowed).length) return 'UNSUPPORTED_NUMBER';
+    const text = withoutRefs(sentence.text);
+    if (unknownNumbers(text, allowed).length) return 'UNSUPPORTED_NUMBER';
+    // A minutes figure written as hours (or the reverse) is a wrong number, not a supported one.
+    if (durationMismatches(text, minuteFigures).length) return 'UNSUPPORTED_NUMBER';
   }
   return null;
 }

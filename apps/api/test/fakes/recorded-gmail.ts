@@ -33,8 +33,9 @@ export class RecordedGmail implements GmailApi {
     });
   }
 
-  authorizationUrl(state: string) {
-    return `https://accounts.example.test/o/oauth2?state=${state}`;
+  authorizationUrl(state: string, loginHint?: string) {
+    const hint = loginHint ? `&login_hint=${encodeURIComponent(loginHint)}` : '';
+    return `https://accounts.example.test/o/oauth2?state=${state}${hint}`;
   }
 
   async exchangeCode(code: string) {

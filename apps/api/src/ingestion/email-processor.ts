@@ -22,7 +22,8 @@ import {
   type LayoutMapping,
   type SheetTable,
 } from '../extraction/sheet-parser';
-import { parseTextBody } from '../extraction/text-parser';
+import { currentMessage, parseTextBody } from '../extraction/text-parser';
+import { assistMatching } from './ai-assist';
 import { applyCorrections, linkSuccessors, supersedePending } from '../extraction/reprocess';
 import { PARSER_VERSIONS, type ExtractedLine } from '../extraction/types';
 import { EnvelopeError } from '../security/envelope';
@@ -90,7 +91,7 @@ export type ProcessingOutcome = {
   entries: number;
   pending: number;
   issues: string[];
-  /** Lines skipped because their source already has a confirmed entry (reprocessing). */
+  /** Lines skipped because their source already has an Admin-confirmed entry (reprocessing). */
   kept?: number;
   /** Earlier pending rows (and corrected rows) superseded by this run. */
   superseded?: number;
@@ -225,12 +226,17 @@ export class EmailProcessingService {
     // when no attachment produced lines.
     let lines = sheetLines.length ? sheetLines : parseTextBody(message.text);
     // Prose bodies go to the AI only when there is no spreadsheet attachment to read instead.
-    if (!lines.length && !attachments.length && looksLikeTimesheetProse(message.text)) {
-      const result = await this.extractProse(message.text, state);
+    const prose = currentMessage(message.text);
+    if (!lines.length && !attachments.length && looksLikeTimesheetProse(prose)) {
+      const result = await this.extractProse(prose, state);
       if (result.status === 'unavailable') issues.add(`ai_${result.code.slice(3).toLowerCase()}`);
       else lines = result.lines;
     }
     if (!lines.length && !issues.size) issues.add('no_timesheet_content');
+    // Names and descriptions the spelling rules could not settle get an AI suggestion, if AI is set up.
+    lines = await assistMatching(this.pool, this.ai, lines, await this.threshold(), state.usage, (...run) =>
+      this.noteAi(state, ...run),
+    );
     if (lines.length && email.subject && CORRECTION_SUBJECT.test(email.subject)) issues.add('possible_correction');
     return this.commit(email, message.text, attachments, layouts, lines, [...issues], state);
   }
@@ -371,8 +377,8 @@ export class EmailProcessingService {
         );
       }
       const timezone = settings.rows[0].timezone;
-      // Reprocessing: earlier pending rows give way to this run; confirmed rows are never touched,
-      // and a line whose source already has a confirmed entry is not inserted again.
+      // Reprocessing: earlier pending and auto-confirmed rows give way to this run; Admin-confirmed
+      // rows are never touched, and a line whose source has one is not inserted again.
       const { protectedRefs, supersededIds } = await supersedePending(client, email.id, runId);
       const fresh = lines.filter((line) => !protectedRefs.has(line.sourceRef));
       const pending = await insertEntries(

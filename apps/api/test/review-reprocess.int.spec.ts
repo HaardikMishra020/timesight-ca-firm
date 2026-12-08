@@ -201,7 +201,7 @@ integration('reprocessing, corrections, review queue and admin APIs on PostgreSQ
   describe('T11 reprocessing', () => {
     let emailId: string;
 
-    test('replaying an email is idempotent: pending rows are superseded and re-created once', async () => {
+    test('replaying an email is idempotent: pending and auto-confirmed rows are superseded and re-created once', async () => {
       emailId = await sheetEmail([
         header,
         [known, 'GST', '2', '01/10/2026'],
@@ -214,14 +214,20 @@ integration('reprocessing, corrections, review queue and admin APIs on PostgreSQ
 
       await requestReprocess(pool, ids.admin, [emailId]);
       expect(await drain()).toEqual([
-        expect.objectContaining({ status: 'partial', entries: 1, kept: 1, superseded: 1 }),
+        expect.objectContaining({ status: 'partial', entries: 2, kept: 0, superseded: 2 }),
       ]);
       const second = await active(emailId);
       expect(second.map((row) => [row.source_ref, row.status, row.minutes])).toEqual(
         first.map((row) => [row.source_ref, row.status, row.minutes]),
       );
-      expect(second[0]!.id).toBe(first[0]!.id);
+      // An automatic confirmation is not an Admin decision: the new run replaces it.
+      expect(second[0]!.id).not.toBe(first[0]!.id);
       expect(second[1]!.id).not.toBe(first[1]!.id);
+      const autoAudit = await pool.query(
+        "SELECT before_json FROM entry_audit_log WHERE entry_id=$1 AND action='reprocess_supersede'",
+        [first[0]!.id],
+      );
+      expect(autoAudit.rows).toEqual([{ before_json: { status: 'confirmed' } }]);
       const old = await pool.query<{ status: string; superseded_by_id: string; run_number: number }>(
         `SELECT t.status,t.superseded_by_id,r.run_number FROM time_entries t
          JOIN extraction_runs r ON r.id=t.superseded_in_run_id WHERE t.id=$1`,
@@ -247,7 +253,10 @@ integration('reprocessing, corrections, review queue and admin APIs on PostgreSQ
         workDate: '2026-10-01',
       });
       await requestReprocess(pool, ids.admin, [emailId]);
-      expect(await drain()).toEqual([expect.objectContaining({ status: 'processed', entries: 0, kept: 2 })]);
+      // The Admin-resolved row is kept; the auto-confirmed one is re-created by the new run.
+      expect(await drain()).toEqual([
+        expect.objectContaining({ status: 'processed', entries: 1, kept: 1, superseded: 1 }),
+      ]);
       const rows = await active(emailId);
       expect(rows.map((row) => [row.status, row.minutes])).toEqual([
         ['confirmed', 120],

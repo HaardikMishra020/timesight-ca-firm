@@ -12,7 +12,8 @@ export type Candidate = { clientId: string; score: number };
 export type ClientMatch = {
   clientId: string | null;
   confidence: number;
-  outcome: 'exact' | 'compact' | 'fuzzy' | 'ambiguous' | 'unknown';
+  /** `ai`: the model picked this client from the deterministic candidates (capped confidence). */
+  outcome: 'exact' | 'compact' | 'fuzzy' | 'ambiguous' | 'unknown' | 'ai';
   /** Up to three closest active clients, best first; IDs and scores only. */
   candidates: Candidate[];
 };

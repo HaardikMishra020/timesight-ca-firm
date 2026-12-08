@@ -13,7 +13,7 @@ This records decisions from the owner's manual review. The full product scope an
 
 ## Review concerns adopted in schema or plan
 
-- **Reprocessing:** `UNIQUE(extraction_run_id,source_ref)` plus a partial active `(email_id,source_ref)` index. Supersede previous pending rows transactionally; keep admin-confirmed entries unchanged. The latter service behavior is pending. `source_ref` identifies attachment/sheet/row or a normalized text span plus occurrence; the fixture currently uses `body:<line>` only.
+- **Reprocessing:** `UNIQUE(extraction_run_id,source_ref)` plus a partial active `(email_id,source_ref)` index. Supersede previous pending rows transactionally; keep admin-confirmed entries unchanged. Auto-confirmed rows are superseded and re-created like pending rows (implemented 8 Dec 2026). `source_ref` identifies attachment/sheet/row or a normalized text span plus occurrence; the fixture currently uses `body:<line>` only.
 - **Confirmation provenance:** `confirmation_source`, `confirmed_by_id`, `confirmed_at` distinguish automatic and admin confirmation. This is necessary for replay guards and pilot metrics.
 - **Embeddings:** Track model and dimensions, enforce vector dimensions, unique source/model pairs, and use exact search within a selected model at v1 scale. No ANN index is required yet.
 - **Roles:** `app_user_roles` permits independent Owner and Admin memberships, including both for one user. Admin access is checked explicitly; Owner alone is not silently treated as Admin.

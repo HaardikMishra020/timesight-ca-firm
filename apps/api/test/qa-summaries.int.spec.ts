@@ -105,6 +105,7 @@ integration('Validated Q&A and cached summaries on PostgreSQL (recorded AI)', ()
     client: null,
     employee: null,
     category: null,
+    other_filters: [],
     status: 'confirmed',
     period: {
       type: 'financial_quarter',
@@ -331,6 +332,18 @@ integration('Validated Q&A and cached summaries on PostgreSQL (recorded AI)', ()
     provider.script({ output: plan({ client: names.mehta }) }, { output: { answer: 'About 99 hours.' } });
     const checked = await qa.ask(ids.admin, { question: 'Hours on Mehta in Q3?' });
     expect(checked).toMatchObject({ answerSource: 'template', answer: expect.stringContaining('5.5 h') });
+
+    // The minutes figure (330) written as hours was once accepted because the bare number was in
+    // the result. The model now sees only hours, and a duration in the wrong unit is rejected.
+    provider.script({ output: plan({ client: names.mehta }) }, { output: { answer: 'Mehta took 330 hours in Q3.' } });
+    const minutesAsHours = await qa.ask(ids.admin, { question: 'Hours on Mehta in Q3?' });
+    expect(minutesAsHours).toMatchObject({ answerSource: 'template', answer: expect.stringContaining('5.5 h') });
+    const shown = provider.requests.at(-1)!;
+    expect(shown.task).toBe('qa_answer');
+    expect(shown.input).toContain('"total":"5.5 h"');
+    expect(shown.input).not.toContain('"total":330');
+    provider.script({ output: plan({ client: names.mehta }) }, { output: { answer: 'Mehta took 5.5 hours in Q3.' } });
+    expect(await qa.ask(ids.admin, { question: 'Hours on Mehta in Q3?' })).toMatchObject({ answerSource: 'ai' });
   });
 
   test('an ambiguous name asks which one, and the choice answers without asking the AI again', async () => {
@@ -368,6 +381,48 @@ integration('Validated Q&A and cached summaries on PostgreSQL (recorded AI)', ()
       status: 'clarify',
       options: [],
     });
+    // An activity is planned as a category: one that does not exist asks, it never answers the
+    // unfiltered total ("golfing this week" once reported the whole firm's week).
+    const calls = provider.requests.length;
+    provider.script({ output: plan({ category: 'golfing' }) });
+    expect(await qa.ask(ids.admin, { question: 'Total time spent on golfing this quarter?' })).toMatchObject({
+      status: 'clarify',
+      field: 'category',
+      options: [],
+      message: 'No category matches “golfing”. Check the name and ask again.',
+    });
+    // A restriction the plan cannot express is declined rather than dropped.
+    provider.script({ output: plan({ client: names.mehta, other_filters: ['Mumbai office'] }) });
+    expect(await qa.ask(ids.admin, { question: 'Hours on Mehta from the Mumbai office?' })).toMatchObject({
+      status: 'unsupported',
+      answer: expect.stringContaining('I can’t filter by “Mumbai office”'),
+    });
+    // A relative day is that one day, not the financial year (this suite's entries are all in 2025).
+    provider.script({
+      output: plan({
+        client: names.mehta,
+        period: {
+          type: 'day',
+          preset: null,
+          year: null,
+          month: null,
+          quarter: null,
+          from: null,
+          to_inclusive: null,
+          days_ago: 2,
+        },
+      }),
+    });
+    expect(await qa.ask(ids.admin, { question: 'Hours on Mehta the day before yesterday?' })).toMatchObject({
+      status: 'no_data',
+      filtersText: expect.stringContaining('(day before yesterday)'),
+    });
+    // Neither declined question reached the answer-wording step (no_data never does).
+    expect(provider.requests.slice(calls).map((request) => request.task)).toEqual([
+      'qa_planning',
+      'qa_planning',
+      'qa_planning',
+    ]);
     provider.script({
       output: plan({
         client: names.mehta,
@@ -474,6 +529,14 @@ integration('Validated Q&A and cached summaries on PostgreSQL (recorded AI)', ()
     });
     provider.script({
       output: { sentences: [1, 2, 3].map(() => ({ text: 'Roughly 7777 hours were spent.', entries: ['E1'] })) },
+    });
+    expect(await summaries.generate(ids.admin, request)).toMatchObject({
+      status: 'rejected',
+      code: 'UNSUPPORTED_NUMBER',
+    });
+    // The confirmed total is 330 minutes (5.5 h): writing the minutes figure as hours is rejected.
+    provider.script({
+      output: { sentences: [1, 2, 3].map(() => ({ text: '330 hours were spent.', entries: ['E1'] })) },
     });
     expect(await summaries.generate(ids.admin, request)).toMatchObject({
       status: 'rejected',
