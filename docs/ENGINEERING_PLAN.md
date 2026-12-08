@@ -119,7 +119,10 @@ generated from the API. Dates use half-open intervals in the firm timezone.
 3. Extraction, normalization, review and audit.
 4. Reporting, Q&A and summary backend.
 5. Reliability/security, PostgreSQL integration suite and pilot evaluation.
-6. Frontend implementation after backend gates pass.
+6. A usable synthetic frontend slice was started early at the owner's request
+   within the shared time window. Complete live frontend screens as their backend
+   contracts become available. See `../PROGRESS.md` and `IMPLEMENTATION_TASKS.md`
+   for the current state and independent session briefs.
 
 ## External inputs and risks
 

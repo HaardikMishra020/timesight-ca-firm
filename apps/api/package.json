@@ -4,12 +4,12 @@
   "private": true,
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "start": "node dist/main.js",
-    "dev": "nest start --watch",
+    "start": "node --env-file-if-exists=.env dist/main.js",
+    "dev": "node --env-file-if-exists=.env node_modules/@nestjs/cli/bin/nest.js start --watch",
     "test": "jest --runInBand",
     "test:cov": "jest --coverage --runInBand",
-    "migrate": "node scripts/migrate.cjs"
-    ,"seed:demo": "node scripts/seed-demo.cjs"
+    "migrate": "node --env-file-if-exists=.env scripts/migrate.cjs",
+    "seed:demo": "node --env-file-if-exists=.env scripts/seed-demo.cjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",

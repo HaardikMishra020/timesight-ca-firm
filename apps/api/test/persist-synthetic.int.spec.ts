@@ -8,6 +8,7 @@ import { resolveEntry } from '../src/review/resolve-entry';
 import { discardEntry } from '../src/review/discard-entry';
 import { getHoursReport } from '../src/reports/hours-report';
 import { bindGoogleUser } from '../src/auth/bind-google-user';
+import { createClient } from '../src/clients/create-client';
 
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 
@@ -137,6 +138,24 @@ integration('synthetic ingestion on PostgreSQL', () => {
       .rejects.toThrow('Google account does not match');
     await expect(bindGoogleUser(pool, { sub: 'google-sub-1', email, emailVerified: false }))
       .rejects.toThrow('Unverified');
+  });
+
+  test('creates a reviewable client with exact alias and audit history', async () => {
+    const name = `New Client ${randomUUID()}`;
+    const created = await createClient(pool, name, adminId);
+    try {
+      const alias = await pool.query('SELECT client_id FROM client_aliases WHERE normalized_text = $1',
+        [normalizeClientName(name)]);
+      expect(alias.rows[0].client_id).toBe(created.id);
+      await expect(createClient(pool, name, adminId)).rejects.toThrow('already exists');
+      await expect(createClient(pool, `Other ${randomUUID()}`, randomUUID())).rejects.toThrow('Admin role required');
+      const audit = await pool.query('SELECT action,changed_by_id FROM entity_audit_log WHERE entity_id = $1', [created.id]);
+      expect(audit.rows[0]).toMatchObject({ action: 'create', changed_by_id: adminId });
+    } finally {
+      await pool.query('DELETE FROM client_aliases WHERE client_id = $1', [created.id]);
+      await pool.query('DELETE FROM clients WHERE id = $1', [created.id]);
+      await pool.query('DELETE FROM entity_audit_log WHERE entity_id = $1', [created.id]);
+    }
   });
 });
 

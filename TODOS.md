@@ -1,7 +1,9 @@
 # Project todos
 
-Each item is complete only when code, tests and documentation agree. Backend
-work precedes frontend feature work.
+Each item is complete only when code, tests and documentation agree. See
+`PROGRESS.md` for current evidence and `docs/IMPLEMENTATION_TASKS.md` for
+independent session briefs. A usable frontend slice began before all backend
+gates at the owner's request; the full PRD remains open.
 
 ## 0. Repository and foundations
 
@@ -74,11 +76,13 @@ work precedes frontend feature work.
 - [ ] Golden-set harness ready for real samples and pilot metrics.
 - [ ] Backend acceptance review against every P0 requirement.
 
-## 7. Frontend (deferred until backend completion)
+## 7. Frontend
 
-- [ ] Owner/admin sign-in and settings.
-- [ ] Ingestion health and review queue.
-- [ ] Overview, client, employee and category dashboards.
+- [x] Usable synthetic demo: sign-in, sample ingestion, overview, grouped hours,
+  review confirm/discard, client creation, and settings.
+- [ ] Verify real owner/admin Google sign-in with credentials.
+- [ ] Live ingestion health and source trace in review queue.
+- [ ] Detailed client, employee and category dashboards.
 - [ ] Drill-down, pending coverage, Q&A and summaries.
 - [ ] End-to-end accessibility and performance tests.
 

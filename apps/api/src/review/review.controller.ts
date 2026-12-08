@@ -25,7 +25,7 @@ export class ReviewController {
     const limit = rawLimit === undefined ? 50 : Number(rawLimit);
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new BadRequestException('Invalid limit');
     const result = await this.database.pool.query(`SELECT te.id,te.description,te.client_name_raw,
-      te.minutes,te.work_date,te.source_ref,te.email_id,
+      te.client_id,te.category_id,te.minutes,te.work_date,te.source_ref,te.email_id,
       COALESCE(array_agg(rr.code) FILTER (WHERE rr.resolved_at IS NULL), '{}') AS reasons
       FROM time_entries te LEFT JOIN review_reasons rr ON rr.entry_id = te.id
       WHERE te.status = 'needs_review'

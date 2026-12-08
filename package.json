@@ -6,6 +6,8 @@
   "scripts": {
     "build:api": "pnpm --filter @timesight/api build",
     "test:api": "pnpm --filter @timesight/api test",
-    "start:api": "pnpm --filter @timesight/api start"
+    "start:api": "pnpm --filter @timesight/api start",
+    "build:web": "pnpm --filter @timesight/web build",
+    "start:web": "pnpm --filter @timesight/web start"
   }
 }

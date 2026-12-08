@@ -6,11 +6,13 @@ const configSchema = z.object({
   DATABASE_URL: z.url().startsWith('postgres://').optional(),
   FIRM_TIMEZONE: z.string().default('Asia/Kolkata'),
   FINANCIAL_YEAR_START_MONTH: z.coerce.number().int().min(1).max(12).default(4),
-  CONFIDENCE_THRESHOLD: z.coerce.number().min(0).max(1).default(0.85)
-  ,GOOGLE_CLIENT_ID: z.string().optional()
-  ,GOOGLE_CLIENT_SECRET: z.string().optional()
-  ,GOOGLE_REDIRECT_URI: z.url().optional()
-  ,SESSION_SECRET: z.string().min(32).optional()
+  CONFIDENCE_THRESHOLD: z.coerce.number().min(0).max(1).default(0.85),
+  FRONTEND_ORIGIN: z.url().default('http://localhost:3000'),
+  DEMO_MODE: z.enum(['true', 'false']).default('false'),
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+  GOOGLE_REDIRECT_URI: z.url().optional(),
+  SESSION_SECRET: z.string().min(32).optional()
 });
 
 export type AppConfig = z.infer<typeof configSchema>;
@@ -24,6 +26,12 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): AppCon
   }
   if (config.NODE_ENV === 'production' && !config.DATABASE_URL) {
     throw new Error('DATABASE_URL is required in production');
+  }
+  if (config.NODE_ENV === 'production' && config.DEMO_MODE === 'true') {
+    throw new Error('DEMO_MODE cannot be enabled in production');
+  }
+  if (config.DEMO_MODE === 'true' && !config.SESSION_SECRET) {
+    throw new Error('SESSION_SECRET is required for demo mode');
   }
   if (config.NODE_ENV === 'production' && (!config.GOOGLE_CLIENT_ID || !config.GOOGLE_CLIENT_SECRET
     || !config.GOOGLE_REDIRECT_URI || !config.SESSION_SECRET)) {

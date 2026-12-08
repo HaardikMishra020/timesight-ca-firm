@@ -6,6 +6,11 @@ async function main() {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required');
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   try {
+    const admin = await pool.query(`INSERT INTO app_users(id,email)
+      VALUES ($1,'demo-admin@example.test') ON CONFLICT(email) DO UPDATE SET active = true
+      RETURNING id`, [randomUUID()]);
+    await pool.query(`INSERT INTO app_user_roles(user_id,role) VALUES ($1,'admin')
+      ON CONFLICT DO NOTHING`, [admin.rows[0].id]);
     for (const [name, email] of [
       ['Riya Shah', 'riya@example.test'],
       ['Aman Patel', 'aman@example.test'],
@@ -40,13 +45,14 @@ async function main() {
       VALUES ($1,'synthetic@example.test',now(),now(),'connected')
       ON CONFLICT(google_account) DO UPDATE SET updated_at = now() RETURNING id`, [randomUUID()]);
     const connectionId = connection.rows[0].id;
-    const sentAt = new Date('2026-12-07T12:00:00Z');
+    const sentAt = new Date();
+    const dayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(sentAt);
     for (const [id, sender, body] of [
       ['demo-001', 'riya@example.test', 'Sharma & Sons | GSTR-3B filing | 2h\nMehta Traders | ITR draft | 3.5h'],
       ['demo-002', 'aman@example.test', 'Sharma & Sons | Audit working papers | 1:45\nUnknown Client | GST reconciliation | 90 min'],
       ['demo-003', 'neha@example.test', 'Gupta Associates | GST return | 2h 30m\nMehta Traders | Audit review | unknown']
     ]) {
-      const result = await persistSyntheticEmail(pool, { connectionId, gmailMessageId: id,
+      const result = await persistSyntheticEmail(pool, { connectionId, gmailMessageId: `${id}-${dayKey}`,
         sender, sentAt, subject: 'Synthetic timesheet', body });
       process.stdout.write(`${id}: ${result.duplicate ? 'already seeded' : `${result.entries} entries, ${result.pending} pending`}\n`);
     }

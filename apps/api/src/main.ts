@@ -14,6 +14,7 @@ async function bootstrap() {
     logger: ['error', 'warn', 'log']
   });
   await app.register(cookie);
+  app.enableCors({ origin: config.FRONTEND_ORIGIN, credentials: true });
   app.enableShutdownHooks();
   const swagger = new DocumentBuilder().setTitle('Timesight API').setVersion('0.1.0').build();
   SwaggerModule.setup('/openapi', app, SwaggerModule.createDocument(app, swagger));
