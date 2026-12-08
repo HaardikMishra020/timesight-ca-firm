@@ -53,17 +53,126 @@ const dimensions = {
   employee: ['employee_id', 'employee_name'],
   category: ['category_id', 'category_name'],
 } as const;
+export type Dimension = keyof typeof dimensions;
 
+/** Literal status predicates (never parameters) so PostgreSQL can use the partial indexes. */
+const CONFIRMED = "status = 'confirmed'";
+const PENDING = "status = 'needs_review'";
+
+/** Confirmed and pending figures over the same rows: the headline, its badge and the gaps. */
+export function compileTotalsQuery(filters: ReportFilters): ReportQuery {
+  const { clauses, values } = whereFor(filters);
+  return {
+    sql: `SELECT COALESCE(SUM(minutes) FILTER (WHERE ${CONFIRMED}), 0)::bigint AS confirmed_minutes,
+        COUNT(*) FILTER (WHERE ${CONFIRMED})::bigint AS confirmed_entries,
+        COALESCE(SUM(minutes) FILTER (WHERE ${PENDING}), 0)::bigint AS pending_minutes,
+        COUNT(*) FILTER (WHERE ${PENDING} AND minutes IS NOT NULL)::bigint AS pending_entries,
+        COUNT(*) FILTER (WHERE ${PENDING} AND minutes IS NULL)::bigint AS pending_missing_minutes
+      FROM reporting_entries WHERE ${clauses.join(' AND ')}`,
+    values,
+  };
+}
+
+/**
+ * Totals per client, employee or category. Confirmed minutes are the headline; pending minutes
+ * are the per-row "+X h pending review" badge. Pending rows without a client (unallocated) form
+ * their own group with a NULL id. Every group a filter can produce is returned, so a list total
+ * always equals the overall total.
+ */
 export function compileGroupedHoursQuery(filters: ReportFilters, groupBy: string): ReportQuery {
-  const columns = dimensions[groupBy as keyof typeof dimensions];
+  const columns = dimensions[groupBy as Dimension];
   if (!columns) throw new Error('Unsupported report dimension');
   const { clauses, values } = whereFor(filters);
   const [id, name] = columns;
   return {
-    sql: `SELECT ${id} AS id, ${name} AS name, SUM(minutes)::bigint AS minutes,
-      COUNT(*)::bigint AS entry_count FROM reporting_confirmed_entries
+    sql: `SELECT ${id} AS id, ${name} AS name,
+        COALESCE(SUM(minutes) FILTER (WHERE ${CONFIRMED}), 0)::bigint AS minutes,
+        COUNT(*) FILTER (WHERE ${CONFIRMED})::bigint AS entry_count,
+        COALESCE(SUM(minutes) FILTER (WHERE ${PENDING}), 0)::bigint AS pending_minutes,
+        COUNT(*) FILTER (WHERE ${PENDING})::bigint AS pending_count
+      FROM reporting_entries
       WHERE ${clauses.join(' AND ')} GROUP BY ${id}, ${name}
-      ORDER BY minutes DESC, name ASC LIMIT 100`,
+      ORDER BY minutes DESC, pending_minutes DESC, name ASC NULLS LAST LIMIT 2000`,
+    values,
+  };
+}
+
+export const TREND_BUCKETS = ['day', 'week', 'month'] as const;
+export type TrendBucket = (typeof TREND_BUCKETS)[number];
+
+/** Confirmed and pending minutes per day, Monday-start week or month, with empty buckets as zero. */
+export function compileTrendQuery(filters: ReportFilters, bucket: TrendBucket): ReportQuery {
+  if (!TREND_BUCKETS.includes(bucket)) throw new Error('Unsupported trend bucket');
+  const { clauses, values } = whereFor(filters);
+  const step = `interval '1 ${bucket}'`;
+  return {
+    sql: `WITH totals AS (
+        SELECT date_trunc('${bucket}', work_date)::date AS bucket,
+          COALESCE(SUM(minutes) FILTER (WHERE ${CONFIRMED}), 0)::bigint AS minutes,
+          COALESCE(SUM(minutes) FILTER (WHERE ${PENDING}), 0)::bigint AS pending_minutes
+        FROM reporting_entries WHERE ${clauses.join(' AND ')} GROUP BY 1)
+      SELECT b.bucket::date::text AS bucket, COALESCE(t.minutes, 0)::bigint AS minutes,
+        COALESCE(t.pending_minutes, 0)::bigint AS pending_minutes
+      FROM generate_series(date_trunc('${bucket}', $1::date), $2::date - 1, ${step}) AS b(bucket)
+      LEFT JOIN totals t ON t.bucket = b.bucket::date ORDER BY b.bucket`,
+    values,
+  };
+}
+
+export type EntryStatus = 'confirmed' | 'pending' | 'all';
+export type EntriesCursor = { workDate: string; id: string };
+
+/**
+ * Drill-down rows behind any figure (PRD D-5): the same filter compiler and view as the totals,
+ * newest first with keyset paging. Each row carries its source email reference.
+ */
+export function compileEntriesQuery(
+  filters: ReportFilters,
+  status: EntryStatus,
+  limit: number,
+  cursor?: EntriesCursor,
+): ReportQuery {
+  const { clauses, values } = whereFor(filters);
+  if (status === 'confirmed') clauses.push(CONFIRMED);
+  if (status === 'pending') clauses.push(PENDING);
+  if (cursor) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cursor.workDate) || !/^[0-9a-f-]{36}$/i.test(cursor.id)) {
+      throw new Error('Invalid cursor');
+    }
+    values.push(cursor.workDate, cursor.id);
+    clauses.push(`(work_date, id) < ($${values.length - 1}::date, $${values.length}::uuid)`);
+  }
+  if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error('Invalid limit');
+  values.push(limit + 1);
+  return {
+    sql: `SELECT id, status, work_date::text AS work_date, work_date_inferred, minutes, description,
+        client_id, client_name, employee_id, employee_name, category_id, category_name,
+        confirmation_source, email_id, gmail_message_id, sent_at, source_ref
+      FROM reporting_entries WHERE ${clauses.join(' AND ')}
+      ORDER BY work_date DESC, id DESC LIMIT $${values.length}`,
+    values,
+  };
+}
+
+/** Employees with no active entry on a working day in the period (PRD D-8, Monday to Saturday). */
+/** `throughExclusive` stops the day series at today, so days that have not happened yet are not "missing". */
+export function compileMissingDaysQuery(filters: ReportFilters, throughExclusive = filters.toExclusive): ReportQuery {
+  const end = throughExclusive < filters.toExclusive ? throughExclusive : filters.toExclusive;
+  const { values } = whereFor({ from: filters.from, toExclusive: end });
+  const clauses = ['work_date >= $1', 'work_date < $2'];
+  if (filters.employeeId) {
+    values.push(filters.employeeId);
+    clauses.push(`employee_id = $${values.length}`);
+  }
+  const employeeFilter = filters.employeeId ? `AND e.id = $${values.length}` : '';
+  return {
+    sql: `SELECT e.id AS employee_id, e.name AS employee_name, d.day::date::text AS day
+      FROM reporting_employees e
+      CROSS JOIN generate_series($1::date, $2::date - 1, interval '1 day') AS d(day)
+      WHERE e.active ${employeeFilter} AND extract(isodow FROM d.day) < 7
+        AND NOT EXISTS (SELECT 1 FROM reporting_entries r WHERE ${clauses.join(' AND ')}
+          AND r.employee_id = e.id AND r.work_date = d.day::date)
+      ORDER BY e.name, e.id, d.day LIMIT 5000`,
     values,
   };
 }

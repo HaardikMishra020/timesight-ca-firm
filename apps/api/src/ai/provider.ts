@@ -3,7 +3,10 @@
  * everything else (routing, timeouts, retries, validation, usage logging) lives in the gateway so
  * every adapter gets the same guarantees. No adapter may execute SQL or tools on the model's behalf.
  */
-export type AiTask = 'text_extraction' | 'layout_mapping';
+export type AiTask = 'text_extraction' | 'layout_mapping' | 'connection_test';
+/** Tasks an Admin can route to a connection, and what each needs from the model (PRD B-5). */
+export const ROUTABLE_TASKS = ['text_extraction', 'layout_mapping'] as const;
+export type RoutableTask = (typeof ROUTABLE_TASKS)[number];
 export type AiCapability = 'structured_output';
 
 export type AiRequest = {

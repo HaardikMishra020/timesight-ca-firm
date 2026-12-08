@@ -1,4 +1,5 @@
 import { Global, Module } from '@nestjs/common';
+import { AiController } from './ai.controller';
 import { AiGateway } from './ai-gateway';
 import { AI_PROVIDER_FACTORIES, type AiProviderFactories } from './provider';
 
@@ -10,6 +11,7 @@ const factories: AiProviderFactories = new Map();
 
 @Global()
 @Module({
+  controllers: [AiController],
   providers: [{ provide: AI_PROVIDER_FACTORIES, useValue: factories }, AiGateway],
   exports: [AiGateway],
 })

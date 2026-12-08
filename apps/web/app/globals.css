@@ -930,3 +930,246 @@ label {
 .merge-preview {
   font-weight: 600;
 }
+/* T15 dashboard */
+.filters {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.period-note {
+  color: var(--muted);
+  margin: -14px 0 18px;
+  font-size: 12px;
+}
+.badge {
+  display: inline-block;
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--amber);
+  background: var(--amber-bg);
+  border-radius: 99px;
+  padding: 1px 8px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+button.group-row {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid #e6eeea;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+button.group-row:first-child {
+  border-top: 0;
+}
+button.group-row:hover:not(:disabled) span {
+  color: var(--green);
+  text-decoration: underline;
+}
+button.group-row:disabled {
+  cursor: default;
+}
+.group-row {
+  grid-template-columns: minmax(130px, 1.1fr) minmax(130px, 2fr) 80px 150px;
+}
+.trend {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 140px;
+  padding-top: 8px;
+}
+.trend-col {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.trend-col i {
+  display: block;
+  background: #4eae83;
+  border-radius: 2px 2px 0 0;
+}
+.trend-col i.pending {
+  background: #f0d6a6;
+}
+.trend-axis {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 6px;
+}
+.entries,
+.ai-usage {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+.entries th,
+.entries td,
+.ai-usage th,
+.ai-usage td {
+  text-align: left;
+  padding: 9px 8px;
+  border-top: 1px solid #e6eeea;
+  vertical-align: top;
+}
+.entries th,
+.ai-usage th {
+  color: var(--muted);
+  font-weight: 600;
+  border-top: 0;
+}
+.entries td small,
+.ai-usage td small {
+  color: var(--muted);
+}
+.entries tr.pending td {
+  background: #fffaf0;
+}
+.entries a {
+  color: var(--green);
+  font-weight: 600;
+}
+details.missing summary {
+  cursor: pointer;
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  list-style: none;
+}
+details.missing summary h2 {
+  margin: 0;
+}
+details.missing summary span {
+  color: var(--muted);
+}
+details.missing ul {
+  margin: 14px 0 0;
+  padding-left: 18px;
+  line-height: 1.7;
+}
+/* T16 AI providers */
+.ai-banner {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  align-items: center;
+  background: var(--amber-bg);
+  color: #65491e;
+  border-color: #eddcb9;
+}
+.ai-settings {
+  max-width: 980px;
+}
+.ai-settings > p {
+  color: var(--muted);
+  max-width: 72ch;
+}
+.ai-settings h3 {
+  margin: 24px 0 10px;
+  font-size: 15px;
+}
+.ai-message {
+  background: var(--mint);
+  border-radius: 8px;
+  padding: 10px 14px;
+  color: var(--green-dark);
+}
+.ai-table {
+  display: grid;
+}
+.ai-row {
+  display: grid;
+  grid-template-columns: minmax(200px, 2fr) minmax(150px, 1.2fr) auto;
+  gap: 14px;
+  align-items: center;
+  padding: 12px 0;
+  border-top: 1px solid #e6eeea;
+}
+.ai-row small {
+  display: block;
+  color: var(--muted);
+}
+.ai-row .ai-inline {
+  grid-column: 1 / -1;
+}
+.pill {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 99px;
+  padding: 2px 9px;
+  text-transform: capitalize;
+}
+.pill.ok {
+  background: var(--mint);
+  color: var(--green);
+}
+.pill.bad {
+  background: #fff0e9;
+  color: #853d26;
+}
+.ai-form {
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  padding-top: 4px;
+}
+.ai-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin: 12px 0 16px;
+}
+.ai-fields label,
+.ai-fields small {
+  font-size: 12px;
+}
+.ai-fields label.check {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.ai-inline,
+.ai-route {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+.ai-route b {
+  min-width: 130px;
+  text-transform: capitalize;
+}
+.ai-route input,
+.ai-route select,
+.ai-inline input {
+  max-width: 190px;
+}
+.ai-price {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  padding: 6px 0;
+}
+.hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+.ai-fields label.check input {
+  width: auto;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+}
+.ai-message {
+  position: sticky;
+  top: 8px;
+  z-index: 2;
+}

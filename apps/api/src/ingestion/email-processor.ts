@@ -10,6 +10,7 @@ import {
   sanitizeEmailText,
   textExtractionSpec,
 } from '../ai/tasks';
+import { AiHold, HOLD_CODES, HOLD_DELAY, markRejectedKeys, PAUSE_ERRORS, pauseAi } from '../ai/pause';
 import { DatabaseService } from '../database/database.module';
 import { MimeError, parseMime, SHEET_MIME_TYPES, type SheetKind } from '../extraction/mime';
 import {
@@ -84,7 +85,8 @@ class PermanentFailure extends Error {
 
 export type ProcessingOutcome = {
   emailId: string;
-  status: 'processed' | 'partial' | 'failed' | 'ignored' | 'retry';
+  /** `held`: AI is paused or over budget; the email waits in the queue without spending an attempt. */
+  status: 'processed' | 'partial' | 'failed' | 'ignored' | 'retry' | 'held';
   entries: number;
   pending: number;
   issues: string[];
@@ -266,7 +268,10 @@ export class EmailProcessingService {
   /** AI proposal for an unknown header; auto-approved only at or above the firm threshold. */
   private async proposeLayout(table: SheetTable, state: WorkState) {
     const result = await this.ai.call(layoutMappingSpec(table), state.usage);
-    if (result.status !== 'ok') return null;
+    if (result.status !== 'ok') {
+      if (HOLD_CODES.has(result.code)) throw new AiHold(result.code);
+      return null;
+    }
     this.noteAi(state, result.providerType, result.model, result.promptVersion);
     const mapping = checkLayoutProposal(table, result.data);
     if (!mapping) return null;
@@ -287,7 +292,10 @@ export class EmailProcessingService {
     ]);
     const body = sanitizeEmailText(text);
     const result = await this.ai.call(textExtractionSpec(body, categories.rows, examples.rows), state.usage);
-    if (result.status !== 'ok') return result;
+    if (result.status !== 'ok') {
+      if (HOLD_CODES.has(result.code)) throw new AiHold(result.code);
+      return result;
+    }
     this.noteAi(state, result.providerType, result.model, result.promptVersion);
     return { status: 'ok' as const, lines: linesFromTextExtraction(body, result.data) };
   }
@@ -399,6 +407,8 @@ export class EmailProcessingService {
       const cleanupIds = await enqueueObjectDeletions(client, state.replaced, 'attachment_replaced', email.id);
       await client.query('COMMIT');
       await runObjectDeletions(this.pool, this.objects, { ids: cleanupIds }).catch(() => undefined);
+      // A fallback may have succeeded after the primary rejected its key: stop routing to that key.
+      await markRejectedKeys(this.pool, state.usage).catch(() => undefined);
       return {
         emailId: email.id,
         status,
@@ -443,6 +453,14 @@ export class EmailProcessingService {
   }
 
   private async fail(email: ClaimedEmail, error: unknown, state: WorkState): Promise<ProcessingOutcome> {
+    if (error instanceof AiHold) {
+      return this.hold(email, error.code === 'AI_BUDGET_EXCEEDED' ? 'ai_budget_exceeded' : 'ai_paused', state);
+    }
+    if (error instanceof AiGatewayError && PAUSE_ERRORS.has(error.code)) {
+      // Retries are spent: pause AI for every email and keep this one queued (PRD B-8).
+      await pauseAi(this.pool, error.code, state.usage);
+      return this.hold(email, 'ai_paused', state);
+    }
     const { code, permanent } = classify(error);
     if (code === 'EMAIL_NOT_QUEUED') {
       return { emailId: email.id, status: 'retry', entries: 0, pending: 0, issues: [code] };
@@ -494,6 +512,36 @@ export class EmailProcessingService {
     }
     return { emailId: email.id, status: 'retry', entries: 0, pending: 0, issues: [code] };
   }
+
+  /** Keeps the email queued for later; the attempt it just used is given back. */
+  private async hold(email: ClaimedEmail, reason: 'ai_paused' | 'ai_budget_exceeded', state: WorkState) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const updated = await client.query(
+        `UPDATE emails SET status_reason=$2,processing_attempts=greatest(processing_attempts-1,0),
+           processing_available_at=now()+${HOLD_DELAY},updated_at=now()
+         WHERE id=$1 AND status='queued'`,
+        [email.id, reason],
+      );
+      // Paid AI attempts stay traceable even though the email waits.
+      if (updated.rowCount && state.usage.length) {
+        const runId = await this.insertRun(client, email.id, 'failed', reason, state.ai);
+        await writeUsage(client, state.usage, runId);
+      }
+      await client.query('COMMIT');
+    } catch (failure) {
+      await client.query('ROLLBACK');
+      throw failure;
+    } finally {
+      client.release();
+    }
+    return holdOutcome(email.id, reason);
+  }
+}
+
+function holdOutcome(emailId: string, reason: string): ProcessingOutcome {
+  return { emailId, status: 'held', entries: 0, pending: 0, issues: [reason] };
 }
 
 function classify(error: unknown): { code: string; permanent: boolean } {

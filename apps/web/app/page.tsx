@@ -1,20 +1,74 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { AiBanner, AiSettings, type AiStatus } from './ai-settings';
+import { API, api, failure, hours, isoDate } from './lib';
 
-const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 type Tab = 'overview' | 'review' | 'settings';
 type Named = { id: string; name: string };
 type Refs = { clients: Named[]; categories: Named[]; employees: Named[] };
-type Hours = {
+type Period = { from: string; toExclusive: string; label: string | null };
+type Overview = {
+  period: Period;
   confirmedMinutes: number;
-  knownPendingMinutes: number;
   confirmedEntries: number;
-  pendingEntriesWithMinutes: number;
+  pendingMinutes: number;
+  pendingEntries: number;
   pendingEntriesMissingMinutes: number;
+  previous: { confirmedMinutes: number; pendingMinutes: number };
   unallocatedPendingEntriesAllTime: number;
 };
-type Group = Named & { minutes: number; entry_count: number };
+type Group = {
+  id: string | null;
+  name: string | null;
+  minutes: number;
+  entry_count: number;
+  pending_minutes: number;
+  pending_count: number;
+};
+type TrendPoint = { bucket: string; minutes: number; pendingMinutes: number };
+type EntryStatus = 'confirmed' | 'pending' | 'all';
+type EntryItem = {
+  id: string;
+  status: string;
+  workDate: string;
+  workDateInferred: boolean;
+  minutes: number | null;
+  description: string;
+  clientName: string | null;
+  employeeName: string;
+  categoryName: string | null;
+  source: { emailId: string; gmailMessageId: string; sentAt: string; sourceRef: string };
+};
+type Entries = { nextCursor: string | null; items: EntryItem[] };
+type MissingDay = { employeeId: string; employeeName: string; day: string };
+const PERIODS = [
+  ['this_week', 'This week'],
+  ['last_week', 'Last week'],
+  ['this_month', 'This month'],
+  ['last_month', 'Last month'],
+  ['this_quarter', 'This quarter'],
+  ['previous_quarter', 'Previous quarter'],
+  ['this_financial_year', 'This financial year'],
+  ['previous_financial_year', 'Previous financial year'],
+  ['custom', 'Custom range'],
+] as const;
+type PeriodKey = (typeof PERIODS)[number][0];
+/** Day buckets for short periods, weeks for a quarter, months for a year. */
+function trendBucket(period: PeriodKey, from: string, toExclusive: string) {
+  if (period.endsWith('week') || period.endsWith('month')) return 'day';
+  if (period.endsWith('quarter')) return 'week';
+  if (period.endsWith('financial_year')) return 'month';
+  const days = (Date.parse(toExclusive) - Date.parse(from)) / 86_400_000;
+  return days <= 45 ? 'day' : days <= 200 ? 'week' : 'month';
+}
+function change(current: number, previous: number) {
+  if (!previous) return current ? 'new this period' : 'no change';
+  const delta = Math.round(((current - previous) / previous) * 100);
+  return `${delta > 0 ? '▲' : delta < 0 ? '▼' : ''} ${Math.abs(delta)}% vs previous period`;
+}
+/** Opens the source email in the firm mailbox; the message ID is Gmail's own hex ID. */
+const gmailLink = (id: string) => `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(id)}`;
 type Candidate = { clientId: string; score: number; name: string | null };
 type Review = {
   id: string;
@@ -59,22 +113,6 @@ const reasonLabel = (code: string) => code.replaceAll('_', ' ');
 const percent = (value: number | null) => (value === null ? '–' : `${Math.round(value * 100)}%`);
 type Settings = { financial_year_start_month: number; timezone: string; confidence_threshold: string };
 
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API}${path}`, {
-    ...init,
-    credentials: 'include',
-    cache: 'no-store',
-    headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers },
-  });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => ({}));
-    throw new Error(typeof payload.message === 'string' ? payload.message : `Request failed (${response.status})`);
-  }
-  return response.json() as Promise<T>;
-}
-const hours = (minutes: number) => (minutes / 60).toLocaleString('en-IN', { maximumFractionDigits: 1 });
-const isoDate = (date: Date) =>
-  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 function initialPeriod() {
   const now = new Date();
   return {
@@ -89,10 +127,22 @@ export default function Page() {
   const [tab, setTab] = useState<Tab>('overview');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [filters, setFilters] = useState({ ...initialPeriod(), clientId: '', employeeId: '', categoryId: '' });
+  const [filters, setFilters] = useState({
+    period: 'this_month' as PeriodKey,
+    ...initialPeriod(),
+    clientId: '',
+    employeeId: '',
+    categoryId: '',
+  });
   const [refs, setRefs] = useState<Refs>({ clients: [], categories: [], employees: [] });
-  const [report, setReport] = useState<Hours | null>(null);
+  const [report, setReport] = useState<Overview | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
+  const [trend, setTrend] = useState<TrendPoint[]>([]);
+  const [entryStatus, setEntryStatus] = useState<EntryStatus>('confirmed');
+  const [entries, setEntries] = useState<Entries>({ nextCursor: null, items: [] });
+  const [missing, setMissing] = useState<MissingDay[]>([]);
+  const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
+  const admin = user?.roles.includes('admin') ?? false;
   const [queue, setQueue] = useState<Queue>({ total: 0, counts: {}, items: [], nextCursor: null });
   const [reason, setReason] = useState('');
   const reviews = queue.items;
@@ -103,25 +153,36 @@ export default function Page() {
     setBusy(true);
     setError('');
     try {
-      const f = new URLSearchParams(Object.entries(filters).filter(([, v]) => v !== '')).toString();
-      const [r, h, g, q, s] = await Promise.all([
+      const f = query();
+      const bucket = trendBucket(filters.period, filters.from, filters.toExclusive);
+      const [r, h, g, t, e, m, q, s, ai] = await Promise.all([
         api<Refs>('/reference'),
-        api<Hours>(`/reports/hours?${f}`),
+        api<Overview>(`/reports/overview?${f}`),
         api<Group[]>(`/reports/breakdown?${f}&groupBy=${groupBy}`),
+        api<TrendPoint[]>(`/reports/trend?${f}&bucket=${bucket}`),
+        api<Entries>(`/reports/entries?${f}&status=${entryStatus}&limit=25`),
+        api<MissingDay[]>(`/reports/missing-days?${f}`),
         api<Queue>(`/reviews?limit=50${reason ? `&reason=${reason}` : ''}`),
         api<Settings>('/settings/firm'),
+        admin ? api<AiStatus>('/ai/status').catch(() => null) : Promise.resolve(null),
       ]);
       setRefs(r);
       setReport(h);
       setGroups(g);
+      setTrend(t);
+      setEntries(e);
+      setMissing(m);
       setQueue(q);
       setSettings(s);
+      setAiStatus(ai);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not load data');
     } finally {
       setBusy(false);
     }
-  }, [filters, groupBy, reason]);
+    // query() reads filters, which are already a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters, groupBy, reason, entryStatus, admin]);
 
   useEffect(() => {
     api<{ id: string; roles: string[] }>('/auth/me')
@@ -156,6 +217,30 @@ export default function Page() {
     if (bulk) await api('/reviews/bulk/client', { method: 'POST', body: JSON.stringify(bulk) });
     await load();
   };
+  /** A named period goes to the API as a name, so it resolves in the firm's timezone and year. */
+  function query(extra: Record<string, string> = {}) {
+    const { period, from, toExclusive, ...rest } = filters;
+    const range: Record<string, string> = period === 'custom' ? { from, toExclusive } : { period };
+    return new URLSearchParams({
+      ...range,
+      ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== '')),
+      ...extra,
+    }).toString();
+  }
+  async function moreEntries() {
+    if (!entries.nextCursor) return;
+    setBusy(true);
+    try {
+      const next = await api<Entries>(
+        `/reports/entries?${query({ status: entryStatus, limit: '25', cursor: entries.nextCursor })}`,
+      );
+      setEntries({ nextCursor: next.nextCursor, items: [...entries.items, ...next.items] });
+    } catch (cause) {
+      setError(failure(cause, 'Could not load more'));
+    } finally {
+      setBusy(false);
+    }
+  }
   async function loadMore() {
     if (!queue.nextCursor) return;
     setBusy(true);
@@ -291,6 +376,7 @@ export default function Page() {
               {error} <button onClick={() => void load()}>Retry</button>
             </div>
           )}
+          {admin && <AiBanner status={aiStatus} open={() => setTab('settings')} />}
           {tab === 'overview' && (
             <>
               <div className="heading">
@@ -304,21 +390,38 @@ export default function Page() {
               </div>
               <div className="filters">
                 <label>
-                  From
-                  <input
-                    type="date"
-                    value={filters.from}
-                    onChange={(e) => setFilters({ ...filters, from: e.target.value })}
-                  />
+                  Period
+                  <select
+                    value={filters.period}
+                    onChange={(e) => setFilters({ ...filters, period: e.target.value as PeriodKey })}
+                  >
+                    {PERIODS.map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
                 </label>
-                <label>
-                  To (exclusive)
-                  <input
-                    type="date"
-                    value={filters.toExclusive}
-                    onChange={(e) => setFilters({ ...filters, toExclusive: e.target.value })}
-                  />
-                </label>
+                {filters.period === 'custom' && (
+                  <>
+                    <label>
+                      From
+                      <input
+                        type="date"
+                        value={filters.from}
+                        onChange={(e) => setFilters({ ...filters, from: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      To (exclusive)
+                      <input
+                        type="date"
+                        value={filters.toExclusive}
+                        onChange={(e) => setFilters({ ...filters, toExclusive: e.target.value })}
+                      />
+                    </label>
+                  </>
+                )}
                 {(
                   [
                     ['clientId', 'Client', 'clients'],
@@ -339,6 +442,12 @@ export default function Page() {
                   </label>
                 ))}
               </div>
+              {report && (
+                <p className="period-note">
+                  {report.period.label ? `${report.period.label}: ` : ''}
+                  {report.period.from} to {isoDate(new Date(Date.parse(report.period.toExclusive) - 86_400_000))}
+                </p>
+              )}
               <section className="metrics" aria-label="Hours summary">
                 <div className="metric leading">
                   <span>Confirmed hours</span>
@@ -346,15 +455,21 @@ export default function Page() {
                     {report ? hours(report.confirmedMinutes) : '—'}
                     <small> h</small>
                   </strong>
-                  <p>{report?.confirmedEntries ?? '—'} confirmed entries</p>
+                  <p>
+                    {report?.confirmedEntries ?? '—'} entries ·{' '}
+                    {report ? change(report.confirmedMinutes, report.previous.confirmedMinutes) : ''}
+                  </p>
                 </div>
                 <div className="metric">
-                  <span>Pending known hours</span>
+                  <span>
+                    Pending hours{' '}
+                    {report && report.pendingEntries > 0 && <em className="badge">{report.pendingEntries}</em>}
+                  </span>
                   <strong>
-                    {report ? hours(report.knownPendingMinutes) : '—'}
+                    {report ? hours(report.pendingMinutes) : '—'}
                     <small> h</small>
                   </strong>
-                  <p>{report?.pendingEntriesWithMinutes ?? '—'} entries await review</p>
+                  <p>Not in confirmed totals until reviewed</p>
                 </div>
                 <div className="metric">
                   <span>Missing hours</span>
@@ -362,11 +477,40 @@ export default function Page() {
                   <p>Pending entries without usable time</p>
                 </div>
               </section>
+              {trend.length > 1 && (
+                <section className="section">
+                  <div className="section-head">
+                    <div>
+                      <h2>Trend</h2>
+                      <p>Confirmed hours, with pending hours stacked in a lighter shade</p>
+                    </div>
+                  </div>
+                  <div className="trend" role="img" aria-label="Hours over time">
+                    {trend.map((point) => {
+                      const top = Math.max(1, ...trend.map((x) => x.minutes + x.pendingMinutes));
+                      return (
+                        <div
+                          key={point.bucket}
+                          className="trend-col"
+                          title={`${point.bucket}: ${hours(point.minutes)} h confirmed, ${hours(point.pendingMinutes)} h pending`}
+                        >
+                          <i className="pending" style={{ height: `${(point.pendingMinutes / top) * 100}%` }} />
+                          <i style={{ height: `${(point.minutes / top) * 100}%` }} />
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="trend-axis">
+                    <span>{trend[0]?.bucket}</span>
+                    <span>{trend.at(-1)?.bucket}</span>
+                  </div>
+                </section>
+              )}
               <section className="section">
                 <div className="section-head">
                   <div>
                     <h2>Work distribution</h2>
-                    <p>Confirmed hours in the selected period</p>
+                    <p>Confirmed hours in the selected period. Select a row to filter everything by it.</p>
                   </div>
                   <div className="segment" role="group" aria-label="Group by">
                     {(['client', 'employee', 'category'] as const).map((x) => (
@@ -379,20 +523,120 @@ export default function Page() {
                 {groups.length ? (
                   <div className="group-list">
                     {groups.map((x) => (
-                      <div className="group-row" key={x.id}>
-                        <span>{x.name}</span>
+                      <button
+                        className="group-row"
+                        key={x.id ?? 'none'}
+                        disabled={!x.id}
+                        onClick={() => x.id && setFilters({ ...filters, [`${groupBy}Id`]: x.id })}
+                      >
+                        <span>{x.name ?? `No ${groupBy}`}</span>
                         <div className="bar">
                           <i style={{ width: `${Math.max(2, (x.minutes / max) * 100)}%` }} />
                         </div>
                         <b>{hours(x.minutes)} h</b>
-                        <small>{x.entry_count} entries</small>
-                      </div>
+                        <small>
+                          {x.entry_count} entries
+                          {x.pending_count > 0 && ` · ${hours(x.pending_minutes)} h pending`}
+                        </small>
+                      </button>
                     ))}
                   </div>
                 ) : (
-                  <div className="empty">No confirmed entries match these filters. Try a wider period.</div>
+                  <div className="empty">No entries match these filters. Try a wider period.</div>
                 )}
               </section>
+              <section className="section">
+                <div className="section-head">
+                  <div>
+                    <h2>Entries</h2>
+                    <p>The lines behind the figures above, newest first, with their source email.</p>
+                  </div>
+                  <div className="segment" role="group" aria-label="Entry status">
+                    {(['confirmed', 'pending', 'all'] as const).map((x) => (
+                      <button className={entryStatus === x ? 'selected' : ''} key={x} onClick={() => setEntryStatus(x)}>
+                        {x[0].toUpperCase() + x.slice(1)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {entries.items.length ? (
+                  <table className="entries">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Employee</th>
+                        <th>Client</th>
+                        <th>Category</th>
+                        <th>Hours</th>
+                        <th>Work</th>
+                        <th>Source</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {entries.items.map((x) => (
+                        <tr key={x.id} className={x.status === 'needs_review' ? 'pending' : ''}>
+                          <td>
+                            {x.workDate}
+                            {x.workDateInferred && <small title="Dated from the email sent date"> inferred</small>}
+                          </td>
+                          <td>{x.employeeName}</td>
+                          <td>{x.clientName ?? '—'}</td>
+                          <td>{x.categoryName ?? '—'}</td>
+                          <td>{x.minutes === null ? '—' : hours(x.minutes)}</td>
+                          <td>
+                            {x.description}
+                            {x.status === 'needs_review' && <em className="badge">pending</em>}
+                          </td>
+                          <td>
+                            <a href={gmailLink(x.source.gmailMessageId)} target="_blank" rel="noreferrer">
+                              Email
+                            </a>
+                            <small> {x.source.sourceRef}</small>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <div className="empty">No entries match these filters.</div>
+                )}
+                <div className="review-actions">
+                  {entries.nextCursor && (
+                    <button className="button outline" disabled={busy} onClick={() => void moreEntries()}>
+                      Load more
+                    </button>
+                  )}
+                  <a className="button quiet" href={`${API}/reports/entries.csv?${query({ status: entryStatus })}`}>
+                    Export CSV
+                  </a>
+                </div>
+              </section>
+              <details className="section missing">
+                <summary>
+                  <h2>Missing days</h2>
+                  <span>
+                    {missing.length} working day{missing.length === 1 ? '' : 's'} (Monday to Saturday) with no entries
+                    from an active employee
+                  </span>
+                </summary>
+                {missing.length ? (
+                  <ul>
+                    {Object.entries(
+                      missing.reduce<Record<string, string[]>>((acc, x) => {
+                        (acc[x.employeeName] ??= []).push(x.day);
+                        return acc;
+                      }, {}),
+                    ).map(([name, days]) => (
+                      <li key={name}>
+                        <b>{name}</b> {days.length} day{days.length === 1 ? '' : 's'}: {days.slice(0, 12).join(', ')}
+                        {days.length > 12 && ' …'}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>Everyone has entries on every working day in this period.</p>
+                )}
+              </details>
               <div className="coverage">
                 <strong>Coverage note</strong>
                 <p>
@@ -488,6 +732,7 @@ export default function Page() {
                   }}
                 />
               )}
+              {admin && <AiSettings onChange={() => void load()} />}
               <section className="section info">
                 <h2>How entries are dated</h2>
                 <p>

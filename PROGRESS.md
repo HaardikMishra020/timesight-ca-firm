@@ -1,8 +1,65 @@
 # Progress and restart point
 
+## 8 December 2026: T15 reporting backend and dashboard, T16 BYOK AI settings
+
+T15 and T16 are built and tested against synthetic fixtures and a recorded AI provider only. The work is not committed yet. No vendor AI adapter exists, so no real provider has been called.
+
+**Checks run on the working tree:**
+
+- `pnpm test:api` with `TEST_DATABASE_URL`: 224/224 pass in 28 suites (was 201 in 25). The run left the test database empty.
+- `pnpm build:api`, `pnpm build:web`, `pnpm lint` and `pnpm format:check` pass.
+- Migration 0010 is applied to `timesight_test` and `timesight_demo`.
+- Browser check on the local demo stack:
+  - Overview showed 12.8 confirmed hours this month, the trend, distribution, entries with source links and missing days. "This financial year" resolved to FY 2026-27 (2026-04-01 to 2027-04-01).
+  - CSV export downloaded the same confirmed entries.
+  - Settings → AI providers: adding a key failed cleanly with "Server encryption keys are not configured" because the demo `.env` has no encryption key (nothing was stored). A keyless self-hosted connection saved and its test failed with "No adapter is installed for this provider yet". It was then deleted.
+
+**Bugs fixed on the way:**
+
+- Missing days counted days later in the period that have not happened yet (78 instead of 18 for December). The day series now stops at today in the firm timezone.
+- Saving an AI key with no encryption key configured returned 500. It now returns 503 `ENCRYPTION_NOT_CONFIGURED`.
+
+**T15: reporting** (`src/domain/periods.ts`, `src/domain/report-query.ts`, `src/reports/reporting.ts`, migration 0010):
+
+- **Reporting role:** views `reporting_entries` (confirmed and needs-review entries with names and source email) and `reporting_employees`. Role `timesight_reporting` (NOLOGIN) can SELECT only the four reporting views. Every report query runs in `BEGIN READ ONLY` + `SET LOCAL ROLE timesight_reporting`, so report SQL cannot read base tables or write. Creating the role needs CREATEROLE wherever the migration runs.
+- **Periods:** this/last week (Monday start), this/last month, this/previous quarter, this/previous financial year, or a custom range of at most 3 years. Presets resolve on the firm's calendar date in its timezone and financial-year start month. The comparison period is the same length, immediately before.
+- **Endpoints** (each takes `period` or `from`/`toExclusive`, plus client, employee and category filters; merged IDs resolve to the survivor):
+  - `GET /reports/overview`: confirmed and pending minutes and entries, pending entries missing minutes, previous-period figures, and unallocated pending entries over all time.
+  - `GET /reports/breakdown?groupBy=`: confirmed and pending per client, employee or category, with the unallocated group.
+  - `GET /reports/trend?bucket=day|week|month`: empty buckets are zero.
+  - `GET /reports/entries`: keyset-paged drill-down (status confirmed, pending or all), each with its source email, plus totals for the same filter so the list adds up to the figure.
+  - `GET /reports/entries.csv`: CSV export. Cells starting with `= + - @` are prefixed with an apostrophe.
+  - `GET /reports/missing-days`: working days (Monday to Saturday) up to today on which an active employee has no entry.
+  - `GET /reports/period` resolves a preset; `GET /reports/hours` is kept and now reads through the role.
+- All arithmetic is parameterized SQL; nothing comes from AI.
+- **Web:** the Overview has a period selector, a pending badge, comparison with the previous period, a trend chart, distribution rows that apply a cross-filter when clicked, an entries table with a Gmail link per entry, Load more, CSV export, and a missing-days list.
+
+**T16: BYOK AI settings** (`src/ai/connections.ts`, `src/ai/ai.controller.ts`, `src/ai/pause.ts`, migration 0010):
+
+- Admin-only `/ai` routes: providers, connections (create, update, test, delete), settings (routing mode and budget), per-task routes with fallback, the model price table, usage by task/provider/model, status and resume.
+- **Keys:** envelope-encrypted under a purpose bound to the connection ID and shown back only as the last four characters. Never in logs, audit JSON or usage rows; the tests check this. Delete is soft: the ciphertext and last four are wiped, usage history stays, and delete is refused while the connection is routed.
+- **Test connection:** one minimal structured call. Passing requires `{ok:true}` and the `structured_output` capability. The call is logged in usage as `connection_test`. Only connections whose last test passed can be routed. Base URLs must be https (http only for localhost) with no credentials, query or fragment.
+- **Cost:** when a provider reports no cost, the price table estimates it from tokens. Status reports day and month spend against the limits, with an alert of none, near (80%) or exceeded.
+- **Pause (PRD B-8), a behavior change:** an AI outage or rejected key no longer fails emails.
+  - A rejected key marks the connection invalid and pauses AI indefinitely.
+  - Rate limits, timeouts and outages pause it for 15 minutes.
+  - A hard-stopped budget holds work.
+  - Held emails stay `queued` with `ai_paused` or `ai_budget_exceeded`, and their attempt is given back.
+  - Saving a key that passes its test, or an Admin resume, releases them. Resume is refused while no routed connection works.
+- **Web:** Admins see a banner on every page while AI is paused, over budget or a routed key is broken. Settings has an AI providers section: connections, an add form, routing and budget, per-task routes, prices, and usage this month.
+
+**Tests:** `src/domain/periods.spec.ts` (6), `src/domain/report-query.spec.ts` (+2), `test/reports.int.spec.ts` (8, including role permissions and a 60k-row check under 2 s), `test/ai-connections.int.spec.ts` (7), and `test/ai-matching.int.spec.ts`, whose outage test was rewritten for the hold-and-resume behavior.
+
+**Still open:**
+
+- No vendor adapter; adding one needs the firm's choice of provider.
+- The demo `.env` has no encryption key, so keys cannot be saved there until one is added.
+- Q&A, summaries and the AI insights screen are not built.
+- The performance check ran on synthetic data on this machine only.
+
 ## 8 December 2026: T13 merges and T14 email deletion
 
-T13 and T14 are built and tested against synthetic fixtures and the local object store only. The work is not committed yet.
+T13 and T14 are built and tested against synthetic fixtures and the local object store only. Committed in 821e3a0.
 
 **Checks run on the working tree:**
 

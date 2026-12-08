@@ -47,7 +47,8 @@ export type AiUnavailableCode =
   | 'AI_PROVIDER_UNSUPPORTED'
   | 'AI_CAPABILITY_MISSING'
   | 'AI_KEY_UNAVAILABLE'
-  | 'AI_BUDGET_EXCEEDED';
+  | 'AI_BUDGET_EXCEEDED'
+  | 'AI_PAUSED';
 
 export type AiCallResult<T> =
   | { status: 'ok'; data: T; providerType: string; model: string; promptVersion: string }
@@ -189,12 +190,16 @@ export class AiGateway {
       budget_daily_usd: string | null;
       budget_monthly_usd: string | null;
       hard_stop: boolean;
+      paused?: boolean;
     }>(
-      `SELECT routing_mode,single_connection_id,single_model,budget_daily_usd,budget_monthly_usd,hard_stop
+      `SELECT routing_mode,single_connection_id,single_model,budget_daily_usd,budget_monthly_usd,hard_stop,
+         (paused_at IS NOT NULL AND (paused_until IS NULL OR paused_until > now())) AS paused
        FROM ai_settings WHERE id=true`,
     );
     const config = settings.rows[0];
     if (!config) return { code: 'AI_NOT_CONFIGURED' };
+    // Paused after a rejected key or an outage: no call until an Admin fixes it or the pause ends.
+    if (config.paused) return { code: 'AI_PAUSED' };
     const targets: Target[] = [];
     if (config.routing_mode === 'per_task') {
       const route = await this.pool.query<{
@@ -285,13 +290,20 @@ export class AiGateway {
   }
 }
 
-/** Persists usage rows inside the caller's transaction, linked to the extraction run. */
-export async function writeUsage(client: PoolClient, records: AiUsageRecord[], runId: string | null) {
+/**
+ * Persists usage rows inside the caller's transaction, linked to the extraction run. When the
+ * provider reports no cost, it is estimated from the Admin's price table for that model.
+ */
+export async function writeUsage(client: Pick<PoolClient, 'query'>, records: AiUsageRecord[], runId: string | null) {
   for (const record of records) {
     await client.query(
       `INSERT INTO ai_usage_log(id,task,connection_id,provider_type_snapshot,extraction_run_id,model,prompt_version,
          input_tokens,output_tokens,estimated_cost_usd,latency_ms,status,error_code)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,
+         COALESCE($10::numeric,(SELECT round((COALESCE($8::integer,0)*p.input_usd_per_million
+             + COALESCE($9::integer,0)*p.output_usd_per_million)/1000000, 6)
+           FROM ai_model_prices p WHERE p.provider_type=$4 AND p.model=$6)),
+         $11,$12,$13)`,
       [
         randomUUID(),
         record.task,

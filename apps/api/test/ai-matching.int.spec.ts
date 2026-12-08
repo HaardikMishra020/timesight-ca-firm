@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Pool } from 'pg';
 import { AiGateway } from '../src/ai/ai-gateway';
+import { resumeAi } from '../src/ai/pause';
 import { DEFAULT_CATEGORIES, seedDefaultCategories } from '../src/categories/default-categories';
 import { importClients } from '../src/clients/import-clients';
 import type { DatabaseService } from '../src/database/database.module';
@@ -257,14 +258,27 @@ integration('AI extraction, matching and learning on PostgreSQL', () => {
     expect(await entries(id)).toEqual([]);
   });
 
-  test('a provider outage retries the email later and the cost stays traceable', async () => {
+  test('a provider outage pauses AI, keeps emails queued without spending attempts, and costs stay traceable', async () => {
     provider.script({ error: 'AI_UNAVAILABLE' }, { error: 'AI_TIMEOUT' }, { error: 'AI_RATE_LIMITED' });
     const body = `Sharma & Sons ${tag} | ITR filing 1h`;
     const id = await queue(mimeMessage({ from: sender, body }));
-    expect((await drain())[0]).toMatchObject({ status: 'retry', issues: ['AI_RATE_LIMITED'] });
-    expect(await email(id)).toEqual({ status: 'queued', status_reason: 'AI_RATE_LIMITED' });
+    expect((await drain())[0]).toMatchObject({ status: 'held', issues: ['ai_paused'] });
+    expect(await email(id)).toEqual({ status: 'queued', status_reason: 'ai_paused' });
+    const attempts = await pool.query('SELECT processing_attempts FROM emails WHERE id=$1', [id]);
+    expect(attempts.rows[0].processing_attempts).toBe(0);
+    const pause = await pool.query<{ reason: string; transient: boolean }>(
+      'SELECT paused_reason AS reason,paused_until > now() AS transient FROM ai_settings WHERE id=true',
+    );
+    expect(pause.rows).toEqual([{ reason: 'AI_RATE_LIMITED', transient: true }]);
+    // While paused, another email needing AI waits too, and no call is made.
+    const calls = provider.requests.length;
+    const second = await queue(mimeMessage({ from: sender, body: `Sharma & Sons ${tag} | GST 2h` }));
+    expect((await drain())[0]).toMatchObject({ emailId: second, status: 'held', issues: ['ai_paused'] });
+    expect(provider.requests).toHaveLength(calls);
+    await pool.query('DELETE FROM emails WHERE id=$1', [second]);
+
     provider.script({ output: { entries: [aiEntry(`Sharma & Sons ${tag}`, 'Income Tax Filing', '1h', body)] } });
-    await pool.query('UPDATE emails SET processing_available_at=now() WHERE id=$1', [id]);
+    expect(await resumeAi(pool)).toBe(1);
     expect((await drain())[0]).toMatchObject({ status: 'processed', entries: 1 });
     expect((await runs(id)).map((run) => [run.run_number, run.status, run.usage])).toEqual([
       [1, 'failed', ['failed', 'failed', 'failed']],
