@@ -24,17 +24,22 @@ export class DemoController {
     const input = parseInput(sampleSchema, raw);
     const [connection, employee] = await Promise.all([
       this.database.pool.query<{ id: string }>(
-        "SELECT id FROM gmail_connections WHERE google_account = 'synthetic@example.test'"),
-      this.database.pool.query<{ email: string }>(
-        'SELECT email FROM employees WHERE id = $1 AND active = true', [input.employeeId])
+        "SELECT id FROM gmail_connections WHERE google_account = 'synthetic@example.test'",
+      ),
+      this.database.pool.query<{ email: string }>('SELECT email FROM employees WHERE id = $1 AND active = true', [
+        input.employeeId,
+      ]),
     ]);
     if (connection.rowCount !== 1 || employee.rowCount !== 1) {
       throw new BadRequestException('Run the demo seed and choose an active employee');
     }
     return persistSyntheticEmail(this.database.pool, {
-      connectionId: connection.rows[0]!.id, gmailMessageId: `sample-${randomUUID()}`,
-      sender: employee.rows[0]!.email, sentAt: new Date(), subject: 'Synthetic sample timesheet',
-      body: input.body
+      connectionId: connection.rows[0]!.id,
+      gmailMessageId: `sample-${randomUUID()}`,
+      sender: employee.rows[0]!.email,
+      sentAt: new Date(),
+      subject: 'Synthetic sample timesheet',
+      body: input.body,
     });
   }
 }

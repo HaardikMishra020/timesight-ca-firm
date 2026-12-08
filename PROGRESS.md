@@ -1,5 +1,12 @@
 # Progress and restart point
 
+## 8 December 2026 — T01, T02 and T03 verification
+
+- **T01:** Created a clean `timesight_demo` database, applied migrations 0001–0003, and seeded six synthetic entries. The ignored `apps/api/.env` now points to it. Browser sign-in succeeded. Adding two sample lines created one automatically confirmed entry and one pending entry; creating `New Demo Client` and confirming that entry worked, and discarding an invalid-hours entry removed it from review. The overview moved from 9.8 h across four confirmed entries to 11.3 h across six, with one remaining pending entry. No tracked demo data or credentials were added.
+- **T02:** Added ESLint for API and Next.js, Prettier and CI lint/format gates. The existing API and web TypeScript configs have `strict: true`. Frozen install, formatting, lint, PostgreSQL tests and both builds passed locally. GitHub Actions verification is pending the push.
+- **T03:** Added callback tests for identity-only scopes, PKCE, state, flow expiry, verified email and nonce; PostgreSQL tests cover immutable subject binding, unlisted/inactive users, Owner/Admin and dual memberships, settings authorization and secret-free audit. Rejected bindings now return 401. The suite has 48 passing tests with `TEST_DATABASE_URL`; both builds and lint/format pass. Live Google OAuth and browser logout with a real account remain unverified without credentials.
+- **Next:** T04, encryption envelope and secret hygiene.
+
 Read [AGENTS.md](AGENTS.md), [docs/DECISIONS.md](docs/DECISIONS.md), [docs/ENGINEERING_PLAN.md](docs/ENGINEERING_PLAN.md), and then choose one task from [docs/IMPLEMENTATION_TASKS.md](docs/IMPLEMENTATION_TASKS.md). This file describes the repository as of the 8 December 2026 handoff; it is a status record, not a claim that the PRD is complete.
 
 ## Completed and locally verified
@@ -10,14 +17,12 @@ Read [AGENTS.md](AGENTS.md), [docs/DECISIONS.md](docs/DECISIONS.md), [docs/ENGIN
 - Google sign-in code with state, PKCE, nonce, verified email, allowlist subject binding and signed cookie; route guard and Admin checks. Live Google OAuth was **not** tested without credentials.
 - Settings read/update with audit; review queue, confirm/discard with entry audit; active client/category validation; client creation with alias and entity audit; SQL totals and grouped reports with pending/missing coverage.
 - Next.js demo UI for sign-in, period/entity filters, confirmed/pending metrics, client/employee/category breakdown, review correction/discard and client creation, sample-line entry, and firm settings. Desktop overview and earlier mobile layout were visually inspected.
-- Latest local verification before this handoff: `39` Jest tests passed against `timesight_test`; `pnpm build:api` and `pnpm build:web` passed. [GitHub Actions run 3](https://github.com/HaardikMishra020/timesight-ca-firm/actions/runs/47989358110) passed on code commit `2a77eb4`, including a clean install, PostgreSQL migration, tests and both builds.
+- Previous handoff verification: `39` Jest tests passed against `timesight_test`; both builds passed. [GitHub Actions run 3](https://github.com/HaardikMishra020/timesight-ca-firm/actions/runs/47989358110) passed on code commit `2a77eb4`. Current T01–T03 results are above.
 
 ## Partially complete or unverified
 
-- The feature changes after `1f97588` were included in `2a77eb4` and passed its remote CI. The remaining end-to-end browser path still needs the local DB alignment below.
-- The last browser test of the latest build reached **“Seed demo users first”** on demo sign-in. The ignored local `apps/api/.env` points at `timesight`, while the seed for that check ran against `timesight_demo`. The latter has migrations and synthetic data. Point the local `.env` at `timesight_demo`, or seed a clean database matching its URL, then repeat the browser flow. Do not run the migration runner on the existing `timesight` database without checking it: it had the planning DDL applied manually before migration tracking.
-- API and web servers started for browser checks were stopped at handoff. The Compose PostgreSQL container remained running at the last check. Local `.env` is ignored by Git and contains a generated demo session secret; never commit it.
-- The demo sample ingestion endpoint and client-creation UI compile and have underlying ingestion/client service tests, but their full browser interaction was interrupted by the local DB mismatch. Verify both after reconnecting the local environment.
+- The previous local database mismatch was resolved for T01 using a clean `timesight_demo` database. Do not run the migration runner on the older `timesight` database without checking it: it had planning DDL applied manually before migration tracking.
+- Local `.env` is ignored by Git and contains a generated demo session secret; never commit it.
 - Google sign-in needs OAuth credentials and an allowlisted real user. Gmail grant is a separate planned flow; signing in does not connect the mailbox.
 - The API's OpenAPI document exists at `/openapi`, but coverage and DTO/error documentation are incomplete. Auth, authorization, security and settings edge cases need broader tests.
 

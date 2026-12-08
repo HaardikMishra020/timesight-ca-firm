@@ -24,14 +24,16 @@ function verifyFlow(cookie: string | undefined, secret: string): Flow | null {
     const flow = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Partial<Flow>;
     if (!flow.state || !flow.nonce || !flow.verifier || !flow.expiresAt || flow.expiresAt < Date.now()) return null;
     return flow as Flow;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 @Injectable()
 export class GoogleSignInService {
   constructor(private readonly database: DatabaseService) {}
 
-  private client() {
+  protected client() {
     const id = process.env.GOOGLE_CLIENT_ID;
     const secret = process.env.GOOGLE_CLIENT_SECRET;
     const redirect = process.env.GOOGLE_REDIRECT_URI;
@@ -48,12 +50,16 @@ export class GoogleSignInService {
       state: randomBytes(32).toString('base64url'),
       nonce: randomBytes(32).toString('base64url'),
       verifier: code.codeVerifier,
-      expiresAt: Date.now() + 10 * 60 * 1000
+      expiresAt: Date.now() + 10 * 60 * 1000,
     };
     const url = client.generateAuthUrl({
-      access_type: 'online', scope: ['openid', 'email', 'profile'], state: flow.state,
-      nonce: flow.nonce, code_challenge: code.codeChallenge,
-      code_challenge_method: CodeChallengeMethod.S256, prompt: 'select_account'
+      access_type: 'online',
+      scope: ['openid', 'email', 'profile'],
+      state: flow.state,
+      nonce: flow.nonce,
+      code_challenge: code.codeChallenge,
+      code_challenge_method: CodeChallengeMethod.S256,
+      prompt: 'select_account',
     });
     return { url, flowCookie: signFlow(flow, process.env.SESSION_SECRET!) };
   }
@@ -70,9 +76,10 @@ export class GoogleSignInService {
       throw new UnauthorizedException('Unverified Google identity');
     }
     const userId = await bindGoogleUser(this.database.pool, {
-      sub: claims.sub, email: claims.email, emailVerified: claims.email_verified
+      sub: claims.sub,
+      email: claims.email,
+      emailVerified: claims.email_verified,
     });
     return signSession(userId, process.env.SESSION_SECRET!);
   }
 }
-

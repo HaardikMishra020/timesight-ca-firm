@@ -9,8 +9,12 @@ export type ReportFilters = {
 export type ReportQuery = { sql: string; values: unknown[] };
 
 function whereFor(filters: ReportFilters): { clauses: string[]; values: unknown[] } {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(filters.from) || !/^\d{4}-\d{2}-\d{2}$/.test(filters.toExclusive)
-    || filters.from >= filters.toExclusive) throw new Error('Invalid report period');
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(filters.from) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(filters.toExclusive) ||
+    filters.from >= filters.toExclusive
+  )
+    throw new Error('Invalid report period');
   const values: unknown[] = [filters.from, filters.toExclusive];
   const clauses = ['work_date >= $1', 'work_date < $2'];
   const add = (column: string, value?: string) => {
@@ -30,7 +34,7 @@ export function compileHoursQuery(filters: ReportFilters, status: 'confirmed' | 
   const view = status === 'confirmed' ? 'reporting_confirmed_entries' : 'reporting_pending_entries';
   return {
     sql: `SELECT COALESCE(SUM(minutes), 0)::bigint AS minutes, COUNT(*)::bigint AS entry_count FROM ${view} WHERE ${clauses.join(' AND ')}`,
-    values
+    values,
   };
 }
 
@@ -40,14 +44,14 @@ export function compilePendingHoursQuery(filters: ReportFilters, completeness: '
   return {
     sql: `SELECT COALESCE(SUM(minutes), 0)::bigint AS minutes, COUNT(*)::bigint AS entry_count
       FROM reporting_pending_entries WHERE ${clauses.join(' AND ')}`,
-    values
+    values,
   };
 }
 
 const dimensions = {
   client: ['client_id', 'client_name'],
   employee: ['employee_id', 'employee_name'],
-  category: ['category_id', 'category_name']
+  category: ['category_id', 'category_name'],
 } as const;
 
 export function compileGroupedHoursQuery(filters: ReportFilters, groupBy: string): ReportQuery {
@@ -60,7 +64,6 @@ export function compileGroupedHoursQuery(filters: ReportFilters, groupBy: string
       COUNT(*)::bigint AS entry_count FROM reporting_confirmed_entries
       WHERE ${clauses.join(' AND ')} GROUP BY ${id}, ${name}
       ORDER BY minutes DESC, name ASC LIMIT 100`,
-    values
+    values,
   };
 }
-

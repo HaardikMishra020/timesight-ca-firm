@@ -2,9 +2,12 @@ export type WorkDate = { date: string; inferred: boolean };
 
 function zonedDate(date: Date, timezone: string): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit'
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
   }).formatToParts(date);
-  const get = (name: string) => parts.find(part => part.type === name)?.value;
+  const get = (name: string) => parts.find((part) => part.type === name)?.value;
   return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
@@ -32,7 +35,8 @@ export function resolveWorkDate(raw: string | null | undefined, sentAt: Date, ti
 }
 
 export function financialQuarter(date: string, startMonth: number): { start: string; endExclusive: string } {
-  if (!Number.isInteger(startMonth) || startMonth < 1 || startMonth > 12) throw new Error('Invalid financial year start month');
+  if (!Number.isInteger(startMonth) || startMonth < 1 || startMonth > 12)
+    throw new Error('Invalid financial year start month');
   const [year, month] = date.split('-').map(Number);
   if (!year || !month || month < 1 || month > 12) throw new Error('Invalid date');
   const financialYear = month >= startMonth ? year : year - 1;
@@ -42,4 +46,3 @@ export function financialQuarter(date: string, startMonth: number): { start: str
   const end = new Date(Date.UTC(financialYear, startMonth - 1 + startOffset + 3, 1));
   return { start: start.toISOString().slice(0, 10), endExclusive: end.toISOString().slice(0, 10) };
 }
-

@@ -6,7 +6,6 @@ import { GoogleSignInService } from './google-signin.service';
 
 @Module({
   controllers: [AuthController],
-  providers: [GoogleSignInService, { provide: APP_GUARD, useClass: AuthGuard }]
+  providers: [GoogleSignInService, { provide: APP_GUARD, useClass: AuthGuard }],
 })
 export class AuthModule {}
-

@@ -14,8 +14,13 @@ describe('runtime configuration', () => {
     expect(() => loadConfig({ DEMO_MODE: 'true' })).toThrow('SESSION_SECRET');
   });
   test('never permits demo mode in production', () => {
-    expect(() => loadConfig({ NODE_ENV: 'production', DATABASE_URL: 'postgres://localhost/test',
-      DEMO_MODE: 'true', SESSION_SECRET: 'a'.repeat(32) })).toThrow('DEMO_MODE');
+    expect(() =>
+      loadConfig({
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgres://localhost/test',
+        DEMO_MODE: 'true',
+        SESSION_SECRET: 'a'.repeat(32),
+      }),
+    ).toThrow('DEMO_MODE');
   });
 });
-

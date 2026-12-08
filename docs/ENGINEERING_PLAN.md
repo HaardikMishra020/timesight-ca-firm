@@ -134,4 +134,3 @@ generated from the API. Dates use half-open intervals in the firm timezone.
 - Real timesheet samples are required to validate extraction accuracy and tune
   the confidence threshold; they are not required to write the initial backend.
 - Hosting account and KMS/object-storage choices must be set before deployment.
-

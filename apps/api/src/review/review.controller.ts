@@ -8,10 +8,14 @@ import { resolveEntry } from './resolve-entry';
 import { discardEntry } from './discard-entry';
 import { AuthenticatedRequest } from '../auth/auth.guard';
 
-const patchSchema = z.object({
-  clientId: z.uuid(), categoryId: z.uuid(), minutes: z.number().int().min(1).max(960),
-  workDate: z.iso.date()
-}).strict();
+const patchSchema = z
+  .object({
+    clientId: z.uuid(),
+    categoryId: z.uuid(),
+    minutes: z.number().int().min(1).max(960),
+    workDate: z.iso.date(),
+  })
+  .strict();
 
 @ApiTags('reviews')
 @Controller('reviews')
@@ -24,12 +28,15 @@ export class ReviewController {
   async list(@Query('limit') rawLimit?: string) {
     const limit = rawLimit === undefined ? 50 : Number(rawLimit);
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new BadRequestException('Invalid limit');
-    const result = await this.database.pool.query(`SELECT te.id,te.description,te.client_name_raw,
+    const result = await this.database.pool.query(
+      `SELECT te.id,te.description,te.client_name_raw,
       te.client_id,te.category_id,te.minutes,te.work_date,te.source_ref,te.email_id,
       COALESCE(array_agg(rr.code) FILTER (WHERE rr.resolved_at IS NULL), '{}') AS reasons
       FROM time_entries te LEFT JOIN review_reasons rr ON rr.entry_id = te.id
       WHERE te.status = 'needs_review'
-      GROUP BY te.id ORDER BY te.created_at ASC LIMIT $1`, [limit]);
+      GROUP BY te.id ORDER BY te.created_at ASC LIMIT $1`,
+      [limit],
+    );
     return result.rows;
   }
 
@@ -46,4 +53,3 @@ export class ReviewController {
     return discardEntry(this.database.pool, id, request.user!.id);
   }
 }
-

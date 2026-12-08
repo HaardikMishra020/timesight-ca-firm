@@ -11,16 +11,16 @@ gates at the owner's request; the full PRD remains open.
 - [x] Record engineering decisions and a complete work breakdown.
 - [x] Create GitHub repository, connect remote and push planning commit (public by user choice).
 - [x] Scaffold pnpm workspace, NestJS API and Next.js placeholder.
-- [ ] Configure strict TypeScript, lint, formatting, Jest and CI.
+- [x] Configure strict TypeScript, lint, formatting, Jest and CI (T02 local gates passed; remote run recorded in PROGRESS.md).
 - [x] Add environment examples, configuration validation and local PostgreSQL.
 - [x] Convert planning DDL into versioned migrations; run on PostgreSQL.
 - [x] Seed synthetic employees, clients, categories and sample messages.
 
 ## 1. Identity, secrets and settings
 
-- [ ] Google sign-in with pre-approved email and immutable Google subject binding.
-- [ ] Owner/Admin role membership and route authorization tests.
-- [ ] Firm timezone, financial year, threshold and audit events.
+- [x] Google sign-in code with pre-approved email and immutable Google subject binding; callback and database tests passed (live credentials still needed).
+- [x] Owner/Admin role membership and route authorization tests, including dual membership.
+- [x] Firm timezone, financial year, threshold and settings audit tests.
 - [ ] Encryption envelope with key IDs, KMS adapter and secret redaction tests.
 - [ ] Separate Gmail OAuth grant; connect/disconnect/reconnect states.
 
@@ -79,10 +79,9 @@ gates at the owner's request; the full PRD remains open.
 ## 7. Frontend
 
 - [x] Usable synthetic demo: sign-in, sample ingestion, overview, grouped hours,
-  review confirm/discard, client creation, and settings.
+      review confirm/discard, client creation, and settings.
 - [ ] Verify real owner/admin Google sign-in with credentials.
 - [ ] Live ingestion health and source trace in review queue.
 - [ ] Detailed client, employee and category dashboards.
 - [ ] Drill-down, pending coverage, Q&A and summaries.
 - [ ] End-to-end accessibility and performance tests.
-

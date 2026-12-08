@@ -9,7 +9,9 @@ export class HealthController {
   @Get('live')
   @PublicRoute()
   @ApiOperation({ summary: 'Process liveness' })
-  live() { return { status: 'ok' }; }
+  live() {
+    return { status: 'ok' };
+  }
 
   @Get('ready')
   @PublicRoute()
@@ -27,4 +29,3 @@ export class HealthController {
     }
   }
 }
-

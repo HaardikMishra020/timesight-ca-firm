@@ -20,7 +20,7 @@ export async function getHoursReport(pool: Pool, filters: ReportFilters): Promis
     pool.query(known.sql, known.values),
     pool.query(missing.sql, missing.values),
     pool.query(`SELECT COUNT(*)::bigint AS count FROM time_entries
-      WHERE status = 'needs_review' AND (client_id IS NULL OR work_date IS NULL)`)
+      WHERE status = 'needs_review' AND (client_id IS NULL OR work_date IS NULL)`),
   ]);
   return {
     confirmedMinutes: Number(confirmedResult.rows[0].minutes),
@@ -28,7 +28,6 @@ export async function getHoursReport(pool: Pool, filters: ReportFilters): Promis
     confirmedEntries: Number(confirmedResult.rows[0].entry_count),
     pendingEntriesWithMinutes: Number(pendingResult.rows[0].entry_count),
     pendingEntriesMissingMinutes: Number(missingResult.rows[0].entry_count),
-    unallocatedPendingEntriesAllTime: Number(unallocatedResult.rows[0].count)
+    unallocatedPendingEntriesAllTime: Number(unallocatedResult.rows[0].count),
   };
 }
-

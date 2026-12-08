@@ -6,14 +6,27 @@ import { parseInput } from '../http/parse';
 import { getHoursReport } from './hours-report';
 import { compileGroupedHoursQuery } from '../domain/report-query';
 
-const reportQuery = z.object({
-  from: z.iso.date(), toExclusive: z.iso.date(),
-  clientId: z.uuid().optional(), employeeId: z.uuid().optional(), categoryId: z.uuid().optional()
-}).strict().refine(input => input.from < input.toExclusive, 'from must precede toExclusive');
-const groupedQuery = z.object({
-  from: z.iso.date(), toExclusive: z.iso.date(), groupBy: z.enum(['client','employee','category']),
-  clientId: z.uuid().optional(), employeeId: z.uuid().optional(), categoryId: z.uuid().optional()
-}).strict().refine(input => input.from < input.toExclusive, 'from must precede toExclusive');
+const reportQuery = z
+  .object({
+    from: z.iso.date(),
+    toExclusive: z.iso.date(),
+    clientId: z.uuid().optional(),
+    employeeId: z.uuid().optional(),
+    categoryId: z.uuid().optional(),
+  })
+  .strict()
+  .refine((input) => input.from < input.toExclusive, 'from must precede toExclusive');
+const groupedQuery = z
+  .object({
+    from: z.iso.date(),
+    toExclusive: z.iso.date(),
+    groupBy: z.enum(['client', 'employee', 'category']),
+    clientId: z.uuid().optional(),
+    employeeId: z.uuid().optional(),
+    categoryId: z.uuid().optional(),
+  })
+  .strict()
+  .refine((input) => input.from < input.toExclusive, 'from must precede toExclusive');
 
 @ApiTags('reports')
 @Controller('reports')
@@ -33,7 +46,6 @@ export class ReportsController {
     const { groupBy, ...filters } = parseInput(groupedQuery, raw);
     const query = compileGroupedHoursQuery(filters, groupBy);
     const result = await this.database.pool.query(query.sql, query.values);
-    return result.rows.map(row => ({ ...row, minutes: Number(row.minutes), entry_count: Number(row.entry_count) }));
+    return result.rows.map((row) => ({ ...row, minutes: Number(row.minutes), entry_count: Number(row.entry_count) }));
   }
 }
-

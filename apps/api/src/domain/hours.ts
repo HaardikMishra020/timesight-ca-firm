@@ -21,11 +21,9 @@ export function parseMinutes(raw: string): number | null {
   } else if (decimalHours) {
     const whole = Number(decimalHours[1]);
     const decimal = decimalHours[2] ?? '';
-    const fractionalMinutes = decimal === '' ? 0 : Math.round(Number(decimal.padEnd(2, '0')) * 60 / 100);
+    const fractionalMinutes = decimal === '' ? 0 : Math.round((Number(decimal.padEnd(2, '0')) * 60) / 100);
     minutes = whole * 60 + fractionalMinutes;
   }
 
-  return minutes !== null && Number.isSafeInteger(minutes) && minutes > 0 && minutes <= 960
-    ? minutes : null;
+  return minutes !== null && Number.isSafeInteger(minutes) && minutes > 0 && minutes <= 960 ? minutes : null;
 }
-

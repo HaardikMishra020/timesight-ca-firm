@@ -8,4 +8,3 @@ describe('client alias matching', () => {
     expect(resolveExactAlias('Mehta Traders', [{ clientId: '1', normalizedText: 'sharma and sons' }])).toBeNull();
   });
 });
-

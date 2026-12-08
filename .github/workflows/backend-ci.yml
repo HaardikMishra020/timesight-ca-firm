@@ -28,6 +28,8 @@ jobs:
           node-version: '22'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm lint
       - name: Migrate test database
         run: pnpm --filter @timesight/api migrate
         env:
@@ -38,4 +40,3 @@ jobs:
           TEST_DATABASE_URL: postgres://timesight:timesight@127.0.0.1:5432/timesight_test
       - run: pnpm build:api
       - run: pnpm build:web
-

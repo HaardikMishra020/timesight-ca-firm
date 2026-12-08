@@ -12,7 +12,7 @@ const configSchema = z.object({
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   GOOGLE_REDIRECT_URI: z.url().optional(),
-  SESSION_SECRET: z.string().min(32).optional()
+  SESSION_SECRET: z.string().min(32).optional(),
 });
 
 export type AppConfig = z.infer<typeof configSchema>;
@@ -33,10 +33,11 @@ export function loadConfig(environment: NodeJS.ProcessEnv = process.env): AppCon
   if (config.DEMO_MODE === 'true' && !config.SESSION_SECRET) {
     throw new Error('SESSION_SECRET is required for demo mode');
   }
-  if (config.NODE_ENV === 'production' && (!config.GOOGLE_CLIENT_ID || !config.GOOGLE_CLIENT_SECRET
-    || !config.GOOGLE_REDIRECT_URI || !config.SESSION_SECRET)) {
+  if (
+    config.NODE_ENV === 'production' &&
+    (!config.GOOGLE_CLIENT_ID || !config.GOOGLE_CLIENT_SECRET || !config.GOOGLE_REDIRECT_URI || !config.SESSION_SECRET)
+  ) {
     throw new Error('Google OAuth and session credentials are required in production');
   }
   return config;
 }
-

@@ -14,7 +14,7 @@ export function decideConfirmation(input: {
 }): ConfirmationDecision {
   if (input.threshold < 0 || input.threshold > 1) throw new Error('Invalid threshold');
   const overall = Math.min(input.confidence.client, input.confidence.category, input.confidence.hours);
-  if (![overall, ...Object.values(input.confidence)].every(score => score >= 0 && score <= 1)) {
+  if (![overall, ...Object.values(input.confidence)].every((score) => score >= 0 && score <= 1)) {
     throw new Error('Invalid confidence');
   }
   const reasons: string[] = [];
@@ -28,4 +28,3 @@ export function decideConfirmation(input: {
   // The firm's accepted sent-date fallback does not create a review reason.
   return { status: reasons.length ? 'needs_review' : 'confirmed', overall, reasons };
 }
-

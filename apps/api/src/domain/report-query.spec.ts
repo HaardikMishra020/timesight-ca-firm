@@ -22,4 +22,3 @@ describe('report query compiler', () => {
     expect(compilePendingHoursQuery(filters, 'missing').sql).toContain('minutes IS NULL');
   });
 });
-

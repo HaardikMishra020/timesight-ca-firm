@@ -38,6 +38,11 @@ and create a client during review. Demo routes reject production mode.
 For integration tests, create a separate `timesight_test` database, run the
 migrations against it, and set `TEST_DATABASE_URL` before `pnpm --filter
 @timesight/api test`. Tests without that variable skip PostgreSQL integration.
+The local demo database named in `apps/api/.env` must also be the database you
+migrate and seed. Do not run migrations against a database that received the
+planning DDL manually. Run `pnpm install --frozen-lockfile`, `pnpm lint`, and
+`pnpm format:check` for the repository quality gates. CI runs these checks,
+PostgreSQL integration tests, and both builds.
 
 ## Current scope
 
@@ -48,4 +53,3 @@ review, sample ingestion and settings. Live Gmail sync, spreadsheet parsing,
 AI extraction, correction email handling, Q&A and summaries remain open in
 `TODOS.md`. Google sign-in needs real OAuth credentials for end-to-end testing;
 real timesheet samples will be used to validate the parsers later.
-

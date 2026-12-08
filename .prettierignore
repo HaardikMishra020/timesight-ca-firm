@@ -1,0 +1,9 @@
+node_modules
+pnpm-lock.yaml
+apps/api/dist
+apps/web/.next
+coverage
+docs/prd-timesight.pdf
+docs/schema-proposal.sql
+apps/web/.impeccable
+apps/web/next-env.d.ts

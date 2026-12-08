@@ -11,7 +11,7 @@ async function bootstrap() {
   const config = loadConfig();
   configurePgTypes();
   const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(), {
-    logger: ['error', 'warn', 'log']
+    logger: ['error', 'warn', 'log'],
   });
   await app.register(cookie);
   app.enableCors({ origin: config.FRONTEND_ORIGIN, credentials: true });
@@ -21,9 +21,8 @@ async function bootstrap() {
   await app.listen(config.PORT, '0.0.0.0');
 }
 
-bootstrap().catch(error => {
+bootstrap().catch((error) => {
   // Configuration errors are safe to print; secrets are never included.
   process.stderr.write(`${error instanceof Error ? error.message : 'Startup failed'}\n`);
   process.exitCode = 1;
 });
-

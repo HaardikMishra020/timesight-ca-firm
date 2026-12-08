@@ -8,6 +8,8 @@ import { SettingsModule } from './settings/settings.module';
 import { ReferenceController } from './reference.controller';
 import { DemoController } from './demo.controller';
 
-@Module({ imports: [DatabaseModule, AuthModule, ReportsModule, ReviewModule, SettingsModule], controllers: [HealthController, ReferenceController, DemoController] })
+@Module({
+  imports: [DatabaseModule, AuthModule, ReportsModule, ReviewModule, SettingsModule],
+  controllers: [HealthController, ReferenceController, DemoController],
+})
 export class AppModule {}
-

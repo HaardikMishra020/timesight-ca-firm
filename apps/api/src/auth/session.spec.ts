@@ -11,4 +11,3 @@ describe('signed session', () => {
     expect(verifySession(`${token}x`, secret, 1001)).toBeNull();
   });
 });
-

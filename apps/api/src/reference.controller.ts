@@ -20,7 +20,7 @@ export class ReferenceController {
         WHERE active = true AND merged_into_id IS NULL ORDER BY canonical_name`),
       this.database.pool.query(`SELECT id,name FROM categories
         WHERE active = true AND merged_into_id IS NULL ORDER BY sort_order,name`),
-      this.database.pool.query(`SELECT id,name FROM employees WHERE active = true ORDER BY name`)
+      this.database.pool.query(`SELECT id,name FROM employees WHERE active = true ORDER BY name`),
     ]);
     return { clients: clients.rows, categories: categories.rows, employees: employees.rows };
   }
@@ -30,8 +30,9 @@ export class ReferenceController {
   @ApiOperation({ summary: 'Create a client and its exact-match alias with audit history' })
   async createClient(@Body() raw: unknown, @Req() request: AuthenticatedRequest) {
     const input = parseInput(z.object({ name: z.string().trim().min(1).max(200) }).strict(), raw);
-    try { return await createClient(this.database.pool, input.name, request.user!.id); }
-    catch (error) {
+    try {
+      return await createClient(this.database.pool, input.name, request.user!.id);
+    } catch (error) {
       if (error instanceof Error && error.message === 'Client name already exists') {
         throw new ConflictException(error.message);
       }
