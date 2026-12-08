@@ -12,6 +12,8 @@ export function decideConfirmation(input: {
   sentDateInferred?: boolean;
   /** Content had a date that could not be read; distinct from an absent date. */
   dateInvalid?: boolean;
+  /** Several clients matched about equally well; distinct from a client never seen before. */
+  clientAmbiguous?: boolean;
   todayDate?: string;
 }): ConfirmationDecision {
   if (input.threshold < 0 || input.threshold > 1) throw new Error('Invalid threshold');
@@ -20,7 +22,7 @@ export function decideConfirmation(input: {
     throw new Error('Invalid confidence');
   }
   const reasons: string[] = [];
-  if (!input.clientId) reasons.push('unknown_client');
+  if (!input.clientId) reasons.push(input.clientAmbiguous ? 'ambiguous_client' : 'unknown_client');
   if (!input.categoryId) reasons.push('uncertain_category');
   if (input.minutes === null || input.minutes <= 0 || input.minutes > 960) reasons.push('invalid_hours');
   if (input.dateInvalid) reasons.push('invalid_date');

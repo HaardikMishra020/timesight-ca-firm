@@ -1,5 +1,77 @@
 # Progress and restart point
 
+## 8 December 2026: T09 AI extraction gateway and T10 matching
+
+T09 and T10 are built and tested with a recorded AI provider and synthetic fixtures only. **No real AI provider is wired:** the firm has not approved one, so the adapter registry is empty, and in production every AI task reports `AI_NOT_CONFIGURED` while the deterministic paths keep working. The work is not committed yet.
+
+**Checks run on the working tree:**
+
+- `pnpm test:api` with `TEST_DATABASE_URL`: 174/174 pass in 23 suites (was 134 in 19). Two full runs left no fixture rows behind.
+- `pnpm build:api`, `pnpm build:web`, `pnpm lint` and `pnpm format:check` pass.
+- The compiled Nest application context boots, and the gateway answers `AI_NOT_CONFIGURED` when nothing is configured.
+- Migration 0007 is applied to `timesight_test` only. `timesight_demo` still needs 0004�0007.
+
+**T09: AI gateway** (`src/ai/`):
+
+- **Provider seam** (`provider.ts`): an `AiProvider` turns one structured request into one JSON value. Adapters are registered by `ai_connections.provider_type` under `AI_PROVIDER_FACTORIES`; the registry is empty in `ai.module.ts`.
+- **Gateway** (`ai-gateway.ts`):
+  - **Routing:** resolves the route from `ai_settings`, either a single connection or per-task routes with a fallback. The API key is decrypted with its purpose-bound envelope only for the call.
+  - **Gates:** the capability gate needs `structured_output`. A budget hard stop applies over firm-timezone day and month totals.
+  - **Retries:** each attempt has a timeout (60 s by default) and up to 2 retries with backoff. Auth and rejected-request errors go straight to the fallback route instead of retrying.
+  - **Validation:** output is checked against a strict zod schema, so extra fields such as `sql` are rejected. After the retries, malformed output is a permanent `AI_OUTPUT_INVALID`; timeouts, rate limits and outages stay retryable.
+  - **Usage:** every attempt, including failed and malformed ones, becomes an `ai_usage_log` row with the provider snapshot, model, prompt version, tokens, latency, status and error code. Rows are written in the same transaction as the extraction run they belong to.
+- **Prompts** (`tasks.ts`, versions `text-extract-v1` and `layout-map-v1`):
+  - Email and sheet content goes only in delimited data blocks, never in the system prompt. Text that tries to close a block is neutralized.
+  - Categories and the 20 most recent confirmed examples are sent as few-shot context.
+- **The AI never does arithmetic or confirms an invalid duration:**
+  - The model copies `hours_text` and `date_text` as written. `parseMinutes` and `parseContentDate` convert them, so "2h" and "3.5 hrs" become exactly 120 and 210 minutes.
+  - Every entry must quote `evidence` found in the email. One fabricated quote fails the whole response with `AI_EVIDENCE_MISMATCH`.
+  - Hours or dates not inside the quote are dropped, which sends the entry to review.
+  - Model confidence caps matching confidence (minimum), and the same 0.850 rules decide.
+- **Pipeline** (`email-processor.ts`):
+  - **Prose:** a prose body (no delimited lines, no spreadsheet attachment, at least one digit) goes to AI text extraction. If no provider is configured, the email fails visibly with `ai_not_configured`.
+  - **Unrecognized sheet layouts:** the AI proposes a column mapping, which is checked so every column is a distinct, non-empty header cell. It is auto-approved only at or above the firm threshold; otherwise it is stored unapproved for an Admin. A stored proposal or approval means **zero further AI calls** for that sender's layout.
+  - **Runs:** the extraction run records the provider, model and prompt versions. A retried email still gets a failed run holding its paid attempts, so cost always traces to a run.
+
+**T10: normalization and matching:**
+
+- **Clients** (`src/ingestion/matching.ts`):
+  - **Exact:** an exact normalized alias gives confidence 1.0.
+  - **Compact:** the same name without spaces gives 0.95.
+  - **Fuzzy:** `pg_trgm` similarity over aliases of active, unmerged clients. A best match of at least 0.6 is used with its similarity as confidence, so most fuzzy matches go to review.
+  - **Ambiguous:** a runner-up within 0.1 gives `ambiguous_client`.
+  - **Suggestions:** an unknown client gets up to three candidates at 0.3 or above.
+  - Migration `0007` adds `review_reasons.details` (candidate IDs and scores only) and a trigram index on `learning_examples`.
+- **Categories:**
+  - **Stated:** a stated category maps by full name, or by one part of a name such as "TDS" in "TDS / TCS", with confidence 0.98. Stating "Other / Uncategorized" gives 0.5, so it goes to review.
+  - **Phrases:** example phrases match whole words (0.9). Phrases from two categories are ambiguous.
+  - **Learned:** next comes the nearest Admin-confirmed example by trigram similarity, then a keyword fallback.
+- **Defaults:** the PRD Appendix A list (13 categories with descriptions and phrases) is in `src/categories/default-categories.ts`. It is seeded by `pnpm --filter @timesight/api seed-categories`, not a migration, and existing categories are never changed.
+- **Client import:** Admin `POST /reference/clients/import` with `{ csv }`, taking a name plus optional code, PAN and GSTIN.
+  - Valid rows create the client and its seed alias in one transaction.
+  - Invalid rows are skipped with a code (missing name, invalid PAN/GSTIN, duplicate in the file, existing name or code).
+  - PAN and GSTIN are stored encrypted; responses and audit rows say only `panSet`/`gstinSet`.
+- **Learning:** an Admin review confirmation adds the employee's spelling as a `learned` alias (audited, and never taking a spelling that already belongs to a client) and the description as a confirmed category example.
+- **Validation limits:** boundary tests cover 960 versus 961 minutes, a 720 versus 721 minute day, today versus a future date, and the inclusive 0.850 threshold.
+
+**Tests added:**
+
+- `src/ai/ai-gateway.spec.ts` (9): not configured, unsupported adapter, capability gate, success with usage, malformed-output retries, timeout, recovery on retry, auth failure falling back, budget stop.
+- `src/ai/tasks.spec.ts` (10): the PRD acceptance example, hours outside the quote, missing or invalid hours, fabricated evidence, dates, strict schema, injection containment, layout checks.
+- `src/ingestion/matching.spec.ts` (7) and three new confirmation tests.
+- `test/ai-matching.int.spec.ts` (11): AI prose end to end with run and usage, malformed output, fabricated evidence, an outage retrying then succeeding, no provider, a confident layout proposal and its cache, a low-confidence proposal, fuzzy/ambiguous/unknown clients with suggestions, learning reused by the next email, CSV import, and the default category seed.
+- `test/persist-synthetic.int.spec.ts` now also deletes the admin's audit rows, because review confirmations audit learned aliases.
+
+**Still open after T09/T10:**
+
+- **Real provider:** no adapter exists. Adding one needs the firm's choice of provider and T16 (connection create/test/delete, model prices). Without prices, `estimated_cost_usd` stays empty unless the adapter reports a cost, so the budget hard stop has nothing to count yet.
+- **AI category classification:** sheet rows are still classified by rules and examples only. The AI picks categories only on the prose path.
+- **Embeddings:** no embedding match yet (the PRD's fourth client-matching step); trigram similarity stands in.
+- **Admin endpoints:** no endpoints yet to approve a layout, edit categories or reprocess an email (T11/T12).
+- **Carried over from T08:** sender spoofing, real samples and the day-first date assumption.
+
+**Next:** T11 (transactional reprocessing and correction emails), then T12 (review and admin APIs, including layout approval and suggestions in the queue).
+
 ## 8 December 2026: T08 spreadsheet and text extraction
 
 Queued Gmail emails now become extraction runs and time entries. The work uses only synthetic fixtures, which are generated at test time; no binary files or real firm data are committed.
@@ -60,7 +132,7 @@ Queued Gmail emails now become extraction runs and time entries. The work uses o
 - **Real samples:** real timesheet samples are needed to check format coverage.
 - **Date order:** numeric dates are assumed day-first.
 
-**Next:** T09 (versioned AI extraction gateway) and T10 (normalization and matching). T11 (reprocessing) and T12 (review APIs, including layout approval) follow. T15 can run alongside.
+**Next (superseded):** T09 and T10 are now done; see the section above.
 
 ## 8 December 2026: T04–T07 finished and verified with recorded responses
 

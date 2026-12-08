@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
+import { normalizeClientName } from '../domain/client-name';
 
 export type ReviewPatch = {
   clientId: string;
@@ -24,7 +25,7 @@ export async function resolveEntry(pool: Pool, entryId: string, adminUserId: str
     await client.query('BEGIN');
     const before = await client.query(
       `SELECT id,client_id,category_id,minutes,work_date::text,
-      status,version FROM time_entries WHERE id = $1 FOR UPDATE`,
+      status,version,client_name_raw,description FROM time_entries WHERE id = $1 FOR UPDATE`,
       [entryId],
     );
     if (before.rowCount !== 1) throw new Error('Entry not found');
@@ -57,12 +58,14 @@ export async function resolveEntry(pool: Pool, entryId: string, adminUserId: str
       WHERE entry_id = $1 AND resolved_at IS NULL`,
       [entryId],
     );
+    const { client_name_raw: rawClient, description, ...audited } = before.rows[0];
     await client.query(
       `INSERT INTO entry_audit_log
       (id,entry_id,changed_by_id,actor_type,action,before_json,after_json)
       VALUES ($1,$2,$3,'user','review_confirm',$4,$5)`,
-      [randomUUID(), entryId, adminUserId, JSON.stringify(before.rows[0]), JSON.stringify(updated.rows[0])],
+      [randomUUID(), entryId, adminUserId, JSON.stringify(audited), JSON.stringify(updated.rows[0])],
     );
+    await learnFromConfirmation(client, entryId, adminUserId, patch, rawClient, description);
     await client.query('COMMIT');
     return updated.rows[0];
   } catch (error) {
@@ -70,5 +73,45 @@ export async function resolveEntry(pool: Pool, entryId: string, adminUserId: str
     throw error;
   } finally {
     client.release();
+  }
+}
+
+/**
+ * An Admin confirmation teaches matching: the employee's spelling becomes a learned alias for the
+ * chosen client (unless that spelling already belongs to a client), and the description becomes a
+ * confirmed example for the chosen category, retrieved for later classification.
+ */
+async function learnFromConfirmation(
+  client: { query: Pool['query'] },
+  entryId: string,
+  adminUserId: string,
+  patch: ReviewPatch,
+  rawClient: string | null,
+  description: string | null,
+) {
+  const normalized = rawClient ? normalizeClientName(rawClient) : '';
+  if (normalized) {
+    const alias = await client.query<{ id: string }>(
+      `INSERT INTO client_aliases(id,client_id,alias_text,normalized_text,source)
+       VALUES ($1,$2,$3,$4,'learned') ON CONFLICT(normalized_text) DO NOTHING RETURNING id`,
+      [randomUUID(), patch.clientId, rawClient!.trim().slice(0, 200), normalized],
+    );
+    if (alias.rows[0]) {
+      await client.query(
+        `INSERT INTO entity_audit_log(id,entity_type,entity_id,action,actor_type,changed_by_id,after_json)
+         VALUES ($1,'client_alias',$2,'learn','user',$3,$4)`,
+        [randomUUID(), alias.rows[0].id, adminUserId, JSON.stringify({ clientId: patch.clientId, entryId })],
+      );
+    }
+  }
+  const text = description?.trim();
+  if (text) {
+    await client.query(
+      `INSERT INTO learning_examples(id,description_text,category_id,confirmed_by_id,source_entry_id,actor_type)
+       SELECT $1,$2,$3,$4,$5,'user'
+       WHERE NOT EXISTS (SELECT 1 FROM learning_examples
+                         WHERE active=true AND category_id=$3 AND lower(description_text)=lower($2))`,
+      [randomUUID(), text.slice(0, 500), patch.categoryId, adminUserId, entryId],
+    );
   }
 }

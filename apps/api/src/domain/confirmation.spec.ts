@@ -43,3 +43,37 @@ describe('unreadable content dates', () => {
     expect(result).toEqual({ status: 'needs_review', overall: 1, reasons: ['invalid_date'] });
   });
 });
+
+describe('validation limits and client ambiguity', () => {
+  const valid = {
+    confidence: { client: 1, category: 1, hours: 1 },
+    threshold: 0.85,
+    minutes: 120,
+    clientId: 'client-1',
+    categoryId: 'gst',
+    workDate: '2026-12-07',
+  };
+  test('limit boundaries: 16h per line, 12h per day, today is not future', () => {
+    const reasons = (input: Partial<Parameters<typeof decideConfirmation>[0]>) =>
+      decideConfirmation({ ...valid, ...input }).reasons;
+    expect(reasons({ minutes: 960 })).toEqual([]);
+    expect(reasons({ minutes: 961 })).toContain('invalid_hours');
+    expect(reasons({ minutes: 0 })).toContain('invalid_hours');
+    expect(reasons({ employeeDayMinutes: 720 })).toEqual([]);
+    expect(reasons({ employeeDayMinutes: 721 })).toEqual(['unusual_day_total']);
+    expect(reasons({ workDate: '2026-12-08', todayDate: '2026-12-08' })).toEqual([]);
+  });
+  test('the 0.850 threshold is inclusive', () => {
+    expect(decideConfirmation({ ...valid, confidence: { client: 0.85, category: 1, hours: 1 } }).status).toBe(
+      'confirmed',
+    );
+    expect(decideConfirmation({ ...valid, confidence: { client: 0.849, category: 1, hours: 1 } }).reasons).toEqual([
+      'low_confidence',
+    ]);
+  });
+  test('an ambiguous client is reported apart from an unknown one', () => {
+    const base = { ...valid, clientId: null, confidence: { client: 0, category: 1, hours: 1 } };
+    expect(decideConfirmation({ ...base, clientAmbiguous: true }).reasons).toContain('ambiguous_client');
+    expect(decideConfirmation(base).reasons).toContain('unknown_client');
+  });
+});

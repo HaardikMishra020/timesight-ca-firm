@@ -14,6 +14,8 @@ export type ExtractedLine = {
   workDate: string | null;
   /** Content had a date that could not be read. */
   dateInvalid: boolean;
+  /** Model-reported field confidence (AI paths only); combined with matching confidence by minimum. */
+  aiConfidence?: { client: number; category: number; hours: number };
 };
 
 export const PARSER_VERSIONS = { mime: 'mime-v1', sheet: 'sheet-v1', text: 'text-v1' } as const;

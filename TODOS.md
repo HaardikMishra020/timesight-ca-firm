@@ -38,15 +38,15 @@ gates at the owner's request; the full PRD remains open.
 ## 3. Extraction and normalization
 
 - [x] Parse .xlsx, .xls and .csv with multi-sheet/layout mapping cache. _(SheetJS 0.20.3; the Admin layout-approval endpoint is part of T12; real samples still to check.)_
-- [ ] Extract text lines via versioned AI gateway and strict DTO schema.
+- [x] Extract text lines via versioned AI gateway and strict DTO schema. _(Recorded provider only; no vendor adapter until the firm approves a provider.)_
 - [x] Deterministic hours parser; reject missing or invalid hours.
 - [x] Date resolver including accepted sent-date fallback in firm timezone.
-- [ ] Employee from verified sender only; validate per-line/day/future limits. _(Partial: sender-based employee, the per-line limit and the day and future-date checks run in ingestion; the boundary tests are part of T10.)_
-- [ ] Client seed/import, aliases, exact/fuzzy match and ambiguity handling.
-- [ ] Category defaults, admin edits, learned examples and classification.
-- [ ] Record run/provider/model/prompt, field confidence and review reasons.
+- [x] Employee from verified sender only; validate per-line/day/future limits. _(Boundary tests added; the `From`-header spoofing check is still open.)_
+- [x] Client seed/import, aliases, exact/fuzzy match and ambiguity handling. _(Trigram matching; embedding match not built.)_
+- [ ] Category defaults, admin edits, learned examples and classification. _(Partial: defaults seed, learned examples and rule/example classification are done; Admin category edits are T12.)_
+- [x] Record run/provider/model/prompt, field confidence and review reasons.
 - [ ] Transactional pending reprocessing with confirmed-entry guard.
-- [ ] Unit and fixture tests for each format, rule and replay path. _(Partial: each format and the T08 rules are covered; the replay path is T11.)_
+- [ ] Unit and fixture tests for each format, rule and replay path. _(Partial: each format and the T08�T10 rules are covered; the replay path is T11.)_
 
 ## 4. Review, corrections and privacy
 
@@ -64,7 +64,7 @@ gates at the owner's request; the full PRD remains open.
 - [ ] Pending known hours plus missing/unallocated counts beside totals.
 - [ ] Financial period resolver and cross-filter parity tests.
 - [ ] SELECT-only reporting role/views and permission tests.
-- [ ] BYOK AI connections, routing, capability gate, usage and pause handling.
+- [ ] BYOK AI connections, routing, capability gate, usage and pause handling. _(Partial: gateway routing, fallback, capability gate, budget stop and usage logging are built in T09; connection management and prices are T16.)_
 - [ ] Validated Q&A plan; no free-form SQL; deterministic numeric answer.
 - [ ] On-demand summaries with source entry IDs and invalidation strategy.
 - [ ] Performance check at 12 months' synthetic scale.

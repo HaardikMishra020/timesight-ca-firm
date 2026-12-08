@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import { normalizeClientName } from '../domain/client-name';
 import { decideConfirmation } from '../domain/confirmation';
 import { firmToday, resolveWorkDate } from '../domain/dates';
 import type { ExtractedLine } from '../extraction/types';
+import { loadCategories, matchCategory, matchClient, type CategoryMatch, type ClientMatch } from './matching';
 
 export type EntryContext = {
   emailId: string;
@@ -23,31 +23,15 @@ export function resolveLineDate(line: ExtractedLine, sentAt: Date, timezone: str
   return { ...line, workDate: resolveWorkDate(null, sentAt, timezone).date, workDateInferred: true };
 }
 
-const CATEGORY_KEYWORDS: Array<[RegExp, string]> = [
-  [/gstr|\bgst\b|itc/i, 'GST'],
-  [/\bitr\b|income tax/i, 'Income Tax Filing'],
-  [/audit/i, 'Audit'],
-];
-
-/**
- * Inserts entries for one extraction run inside the caller's transaction, applying the shared
- * validation and confirmation rules. Returns the number of entries needing review.
- * Client and category matching here is exact/keyword only; fuzzy matching is T10.
- */
 export async function insertEntries(client: PoolClient, context: EntryContext, lines: ResolvedLine[]) {
   const today = firmToday(context.timezone);
+  const categories = await loadCategories(client);
   let pending = 0;
   for (const line of lines) {
-    const normalized = normalizeClientName(line.clientRaw);
-    const alias = normalized
-      ? await client.query<{ client_id: string }>(
-          `SELECT a.client_id FROM client_aliases a JOIN clients c ON c.id=a.client_id
-           WHERE a.normalized_text=$1 AND c.active=true AND c.merged_into_id IS NULL`,
-          [normalized],
-        )
-      : null;
-    const clientId = alias?.rows[0]?.client_id ?? null;
-    const categoryId = await matchCategory(client, line);
+    const clientMatch = await matchClient(client, line.clientRaw);
+    const categoryMatch = await matchCategory(client, line, categories);
+    const clientId = clientMatch.clientId;
+    const categoryId = categoryMatch.categoryId;
     let dayMinutes = 0;
     if (line.workDate) {
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [
@@ -61,7 +45,12 @@ export async function insertEntries(client: PoolClient, context: EntryContext, l
       );
       dayMinutes = Number(daily.rows[0]?.minutes ?? 0) + (line.minutes ?? 0);
     }
-    const confidence = { client: clientId ? 1 : 0, category: categoryId ? 0.98 : 0, hours: line.minutes ? 1 : 0 };
+    const ai = line.aiConfidence;
+    const confidence = {
+      client: clientId ? Math.min(clientMatch.confidence, ai?.client ?? 1) : 0,
+      category: categoryId ? Math.min(categoryMatch.confidence, ai?.category ?? 1) : 0,
+      hours: line.minutes ? (ai?.hours ?? 1) : 0,
+    };
     const decision = decideConfirmation({
       confidence,
       threshold: context.threshold,
@@ -72,6 +61,7 @@ export async function insertEntries(client: PoolClient, context: EntryContext, l
       employeeDayMinutes: dayMinutes,
       sentDateInferred: line.workDateInferred,
       dateInvalid: line.dateInvalid,
+      clientAmbiguous: clientMatch.outcome === 'ambiguous',
       todayDate: today,
     });
     if (decision.status === 'needs_review') pending++;
@@ -106,30 +96,28 @@ export async function insertEntries(client: PoolClient, context: EntryContext, l
       ],
     );
     for (const reason of decision.reasons) {
-      await client.query('INSERT INTO review_reasons(id,entry_id,code) VALUES ($1,$2,$3)', [
+      const details = reasonDetails(reason, clientMatch, categoryMatch);
+      await client.query('INSERT INTO review_reasons(id,entry_id,code,details) VALUES ($1,$2,$3,$4)', [
         randomUUID(),
         entryId,
         reason,
+        details ? JSON.stringify(details) : null,
       ]);
     }
   }
   return pending;
 }
 
-async function matchCategory(client: PoolClient, line: ResolvedLine) {
-  if (line.categoryRaw) {
-    const exact = await client.query<{ id: string }>(
-      'SELECT id FROM categories WHERE lower(name)=lower($1) AND active=true AND merged_into_id IS NULL',
-      [line.categoryRaw.trim()],
-    );
-    if (exact.rows[0]) return exact.rows[0].id;
+/** Suggestions for the review queue: candidate IDs and scores only, never source text. */
+function reasonDetails(reason: string, clientMatch: ClientMatch, categoryMatch: CategoryMatch) {
+  if ((reason === 'unknown_client' || reason === 'ambiguous_client') && clientMatch.candidates.length) {
+    return { clientCandidates: clientMatch.candidates };
   }
-  const text = `${line.categoryRaw ?? ''} ${line.description}`;
-  const name = CATEGORY_KEYWORDS.find(([pattern]) => pattern.test(text))?.[1];
-  if (!name) return null;
-  const category = await client.query<{ id: string }>(
-    'SELECT id FROM categories WHERE name=$1 AND active=true AND merged_into_id IS NULL',
-    [name],
-  );
-  return category.rows[0]?.id ?? null;
+  if (reason === 'uncertain_category' && categoryMatch.candidates.length) {
+    return { categoryCandidates: categoryMatch.candidates };
+  }
+  if (reason === 'low_confidence') {
+    return { clientMatch: clientMatch.outcome, categoryMatch: categoryMatch.outcome };
+  }
+  return null;
 }

@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Pool } from 'pg';
+import { AiGateway } from '../src/ai/ai-gateway';
 import { DatabaseService } from '../src/database/database.module';
 import { MAX_PROCESSING_ATTEMPTS, EmailProcessingService } from '../src/ingestion/email-processor';
 import { EnvelopeService, EnvironmentKeyProvider } from '../src/security/envelope';
@@ -98,7 +99,9 @@ integration('queued email processing on PostgreSQL', () => {
     pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL });
     directory = await mkdtemp(join(tmpdir(), 'timesight-processing-'));
     store = new FlakyStore(new LocalObjectStore(envelope, directory));
-    processor = new EmailProcessingService({ pool } as DatabaseService, store);
+    const database = { pool } as DatabaseService;
+    // No AI adapter: these tests cover the deterministic paths only.
+    processor = new EmailProcessingService(database, store, new AiGateway(database, envelope, new Map()));
     await pool.query('INSERT INTO employees(id,name,email) VALUES ($1,$2,$3)', [ids.employee, 'Fixture', sender]);
     await pool.query(
       `INSERT INTO gmail_connections(id,google_account,connected_at,connection_start_at,status)

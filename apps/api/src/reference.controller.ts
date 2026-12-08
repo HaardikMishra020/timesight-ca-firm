@@ -19,6 +19,7 @@ import { RequireRole } from './auth/auth.decorator';
 import { parseInput } from './http/parse';
 import { createClient } from './clients/create-client';
 import { setClientTaxIds, TaxIdError } from './clients/client-tax-ids';
+import { ClientImportError, importClients } from './clients/import-clients';
 import { EnvelopeService } from './security/envelope';
 import { z } from 'zod';
 
@@ -55,6 +56,22 @@ export class ReferenceController {
         throw new ConflictException(error.message);
       }
       throw error;
+    }
+  }
+
+  @Post('clients/import')
+  @RequireRole('admin')
+  @ApiOperation({
+    summary: 'Seed clients from CSV text (name, optional code, PAN, GSTIN); reports created and skipped rows',
+  })
+  async importClients(@Body() raw: unknown, @Req() request: AuthenticatedRequest) {
+    const input = parseInput(z.object({ csv: z.string().min(1).max(1_000_000) }).strict(), raw);
+    try {
+      return await importClients(this.database.pool, this.envelope, request.user!.id, Buffer.from(input.csv, 'utf8'));
+    } catch (error) {
+      if (!(error instanceof ClientImportError)) throw error;
+      if (error.code === 'ADMIN_REQUIRED') throw new ForbiddenException('Admin role required');
+      throw new BadRequestException(error.code);
     }
   }
 

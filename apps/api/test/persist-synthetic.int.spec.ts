@@ -59,6 +59,8 @@ integration('synthetic ingestion on PostgreSQL', () => {
     await pool.query('DELETE FROM clients WHERE id = $1', [clientId]);
     await pool.query('DELETE FROM gmail_connections WHERE id = $1', [connectionId]);
     await pool.query('DELETE FROM employees WHERE id = $1', [employeeId]);
+    // Confirmations audit learned aliases under the admin.
+    await pool.query('DELETE FROM entity_audit_log WHERE changed_by_id = $1', [adminId]);
     await pool.query('DELETE FROM app_user_roles WHERE user_id = $1', [adminId]);
     await pool.query('DELETE FROM app_users WHERE id = $1', [adminId]);
     await pool.end();

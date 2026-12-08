@@ -11,6 +11,7 @@ import { SecurityModule } from './security/security.module';
 import { GmailModule } from './gmail/gmail.module';
 import { StorageModule } from './storage/storage.module';
 import { IngestionModule } from './ingestion/ingestion.module';
+import { AiModule } from './ai/ai.module';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { IngestionModule } from './ingestion/ingestion.module';
     StorageModule,
     AuthModule,
     GmailModule,
+    AiModule,
     IngestionModule,
     ReportsModule,
     ReviewModule,
