@@ -1,13 +1,16 @@
 import { Controller, ForbiddenException, Get, Post, Query, Req, Res } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { GoogleSignInService } from './google-signin.service';
 import { AuthenticatedRequest } from './auth.guard';
 import { PublicRoute } from './auth.decorator';
 import { signSession } from './session';
 import { DatabaseService } from '../database/database.module';
+import { describeUser } from './describe-user';
 
 const secure = () => process.env.NODE_ENV === 'production';
 
+@ApiTags('auth')
 @Controller('auth')
 export class AuthController {
   constructor(
@@ -16,6 +19,7 @@ export class AuthController {
   ) {}
 
   @Get('google/start')
+  @ApiOperation({ summary: 'Start Google sign-in; redirects to Google with a one-time state cookie' })
   @PublicRoute()
   async start(@Res() reply: FastifyReply) {
     const flow = await this.google.begin();
@@ -30,6 +34,7 @@ export class AuthController {
   }
 
   @Get('google/callback')
+  @ApiOperation({ summary: 'Finish Google sign-in for an approved account and set the session cookie' })
   @PublicRoute()
   async callback(
     @Query('code') code: string,
@@ -50,6 +55,7 @@ export class AuthController {
   }
 
   @Post('demo')
+  @ApiOperation({ summary: 'Sign in as the seeded demo Admin; only when DEMO_MODE=true outside production' })
   @PublicRoute()
   async demo(@Res() reply: FastifyReply) {
     if (process.env.NODE_ENV === 'production' || process.env.DEMO_MODE !== 'true' || !process.env.SESSION_SECRET)
@@ -69,11 +75,13 @@ export class AuthController {
   }
 
   @Get('me')
+  @ApiOperation({ summary: 'The signed-in user: ID, email, roles and whether the workspace is synthetic' })
   me(@Req() request: AuthenticatedRequest) {
-    return request.user;
+    return describeUser(this.database.pool, request.user!);
   }
 
   @Post('logout')
+  @ApiOperation({ summary: 'Clear the session cookie' })
   logout(@Res() reply: FastifyReply) {
     reply.clearCookie('timesight_session', { path: '/' });
     return reply.send({ status: 'signed_out' });

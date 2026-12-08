@@ -1,8 +1,79 @@
 # Progress and restart point
 
+## 8 December 2026: T19 operational frontend and T20 release gate
+
+T19 and T20 are built and checked locally. The work is not committed or pushed, so the GitHub Actions run has not happened. Everything is still verified only with synthetic fixtures and recorded Gmail and AI responses. `docs/RELEASE_CHECKLIST.md` maps every P0 requirement to its evidence and lists what is unverified.
+
+**Checks run on the working tree:**
+
+- `pnpm test:api` with `TEST_DATABASE_URL`: 252/252 pass in 34 suites (was 243 in 30). The run left the test database empty.
+- `pnpm build:api`, `pnpm build:web`, `pnpm lint` (now with the full jsx-a11y recommended rules), `pnpm format:check` and `pnpm secret-scan` pass.
+- **Restore drill:** the demo database was backed up through the Docker container and restored into a new `timesight_restore_drill`. It matched the manifest (8 entries, 765 confirmed minutes, 11 migrations) and the reporting role could read it. Restoring a second time over it also passed. An archive with one flipped byte was refused before anything was written. The drill database was then dropped.
+- **Browser check on the demo stack, desktop and 375 px mobile:**
+  - The amber "Synthetic data" label shows, along with the signed-in email and role.
+  - **Reports:** per-client totals (150 + 300 + 315 min) and per-employee totals (195 + 150 + 420 min) both add to the Overview's 765. Search, selection, trend, entries and trace work.
+  - **Mailbox:** shows connection, health and recent emails. Reprocess on a synthetic email gives a readable message.
+  - **Settings:** shows the employee list.
+  - No tab overflows at 375 px, and Sign out is now reachable on mobile.
+  - Keyboard: Tab and Enter move through the navigation with a visible focus ring, and `aria-current` follows.
+
+**T19: operational frontend** (`apps/web/app/*`):
+
+- **Reports tab:** a client, employee or category view (PRD D-2 to D-4).
+  - A searchable list with hours, entries and pending hours for everyone.
+  - A detail view: headline, change on the previous period, trend, split by the other two dimensions, and entries with source links and CSV.
+  - Missing days for an employee, and a summary.
+  - The period follows the Overview.
+- **Mailbox tab (Admin):**
+  - The Gmail connection with connect, reconnect, disconnect and sync.
+  - Job counts and a stuck warning, failure reasons, and email states.
+  - Recent emails filtered by status, with trace and reprocess. Deletions still owed to storage.
+  - An ingestion banner on every Admin screen when Google needs reconnecting or work failed (F-6), plus a status line on the Overview (D-1).
+- **Trace:** loads only when opened, on Overview entries, Reports entries, Mailbox emails and every review card.
+  - Shows the email state, extraction runs with provider, model and parser/prompt versions, attachments, corrections and entry counts.
+  - Shows the entry's audit history (who, when, what changed). No email text.
+- **Employees (PRD F-3, a missing P0):** `GET/POST /employees` and `PATCH /employees/:id`, Admin-only and audited, plus Settings › Employees.
+  - Addresses are unique in any case.
+  - Deactivating someone stops new mail at the next sync and keeps their entries.
+- **Workspace mode:** `/auth/me` now returns the email and `mode` (`synthetic` only with `DEMO_MODE=true` outside production).
+  - The sidebar shows the real user and roles.
+  - The topbar says "Synthetic data" (amber) or "Live data".
+  - The sample-timesheet form shows only in synthetic mode.
+- **Accessibility:**
+  - `eslint-plugin-jsx-a11y` recommended rules run as errors in `pnpm lint` and CI.
+  - Focus is visible everywhere, segment buttons use `aria-pressed`, and wide tables scroll inside their card on mobile.
+  - Sign out is in the mobile topbar.
+
+**T20: release and pilot gate:**
+
+- **`test/release-gate.int.spec.ts`** builds the API and runs the real server as a child process (Jest cannot load `@fastify/cookie`'s ESM parser in-process).
+  - Every route must be in `/openapi-json` with a tag and summary, and the operation count must equal the route decorators (76).
+  - It seeds a Gmail token, an AI key, PAN/GSTIN and email subject and body, sets tax IDs through HTTP, and calls 18 read endpoints plus a failing write.
+  - None of those values may appear in responses, server stdout or stderr, or audit JSON.
+  - It found 9 undocumented auth and Gmail-connection routes, now documented.
+- **`scripts/secret-scan.mjs` (`pnpm secret-scan`):** tracked or staged files are checked for keys, tokens, URLs with passwords, `.env` files and PAN/GSTIN shapes. It reports the rule only, never the value, and runs first in CI.
+- **Backup and restore:** `pnpm db:backup` and `pnpm db:restore` (`apps/api/scripts/db-*.cjs`).
+  - Each backup writes a custom-format dump and a manifest: counts, migrations, confirmed minutes, entry checksum and SHA-256.
+  - A restore checks the archive checksum, needs `--confirm <db>`, refuses the source database by default, recreates the reporting role, restores in one transaction, then verifies against the manifest.
+  - `--docker <container>` works without local client tools.
+- **Pilot:** `pnpm pilot:metrics` and `pnpm pilot:eval` (`src/pilot/*`, `src/pilot-cli.ts`).
+  - Metrics cover auto-accept, review, observed error (auto-confirmed lines an Admin later edited) and review reasons per sent-date window.
+  - The golden-set evaluation gives per-field accuracy with merged records resolved, missing lines, and auto-confirmed wrong lines.
+  - Questions run through validated Q&A; those without a plan skip when no AI is configured.
+- **CI** (`.github/workflows/ci.yml`, renamed from `backend-ci.yml`): adds the secret scan, a seeded backup and restore drill on the runner's PostgreSQL client tools, and the pilot metrics command.
+- **Docs:** `docs/OPERATIONS.md` (backups including object store and keys, recovery, stuck work, secret scan, pilot commands and label format) and `docs/RELEASE_CHECKLIST.md`.
+
+**Tests added:** `release-gate.int.spec.ts` (2), `pilot.int.spec.ts` (3), `employees.int.spec.ts` (2), `describe-user.spec.ts` (2).
+
+**Still open for v1** (details in `docs/RELEASE_CHECKLIST.md`):
+
+- **P0 not built:** AI vendor adapters (B-1), embedding similarity (F-33, B-9), a KMS provider, deployment and hosting.
+- **Unverified:** live Google sign-in and Gmail, sender authentication beyond `From`, real samples and the golden set, and the GitHub Actions run (including whether the runner's `pg_dump` matches PostgreSQL 16).
+- **P1 not built:** weekly digest (A-3), anomaly flags (A-4) and follow-up questions (A-5).
+
 ## 8 December 2026: T17 validated Q&A and T18 summaries
 
-T17 and T18 are built and tested against synthetic fixtures and a recorded AI provider only. The work is not committed yet. No vendor AI adapter exists, so no real model has planned a question or written a summary.
+T17 and T18 are built and tested against synthetic fixtures and a recorded AI provider only. Committed in 67a790a. No vendor AI adapter exists, so no real model has planned a question or written a summary.
 
 **Checks run on the working tree:**
 

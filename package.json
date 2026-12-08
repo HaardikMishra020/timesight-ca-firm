@@ -11,6 +11,7 @@
     "lint": "pnpm --filter @timesight/api lint && pnpm --filter @timesight/web lint",
     "format": "prettier --write \"**/*.{ts,tsx,js,cjs,mjs,json,md,yml,yaml,css}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,cjs,mjs,json,md,yml,yaml,css}\"",
+    "secret-scan": "node scripts/secret-scan.mjs",
     "start:api": "pnpm --filter @timesight/api start",
     "build:web": "pnpm --filter @timesight/web build",
     "start:web": "pnpm --filter @timesight/web start"

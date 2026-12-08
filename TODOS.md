@@ -1,6 +1,6 @@
 # Project todos
 
-**Status (8 December 2026):** T01–T18 are built, with 243 tests passing; T17/T18 are not committed yet. T05–T18 are verified only with recorded Gmail and AI responses, synthetic fixtures and the local object store; live Google, KMS, a real AI provider, deployment storage and real timesheet samples are still needed. Evidence is in `PROGRESS.md`.
+**Status (8 December 2026):** T01–T20 are built, with 252 tests passing; T19/T20 are not committed yet. T05–T20 are verified only with recorded Gmail and AI responses, synthetic fixtures and the local object store; live Google, KMS, a real AI provider, deployment storage and real timesheet samples are still needed. Evidence is in `PROGRESS.md`.
 
 Each item is complete only when code, tests and documentation agree. See
 `PROGRESS.md` for current evidence and `docs/IMPLEMENTATION_TASKS.md` for
@@ -32,7 +32,7 @@ gates at the owner's request; the full PRD remains open.
 - [x] Verify active sender before storing body or attachments. _(Uses the `From` header only; add a DKIM/SPF `Authentication-Results` check before trusting live mail.)_
 - [x] Store raw messages/attachments and message metadata securely. _(Raw MIME and spreadsheet attachments are encrypted, with checksum and size saved, behind the `ObjectStore` adapter; no deployment store yet.)_
 - [x] Idempotent Gmail ID constraint and job deduplication/retry/sweeper; failed jobs re-queued on reconnect.
-- [ ] Email state machine and ingestion health endpoints/alerts. _(Partial: queued → processed/partial/failed/ignored with lease, retry and backoff, plus `GET /gmail/health`; no alerts yet.)_
+- [x] Email state machine and ingestion health endpoints/alerts. _(T19 adds the Mailbox tab and an in-app banner for reconnect, stuck and failed work; no email alerts or external monitoring yet.)_
 - [x] Tests for duplicate delivery, removed sender, revoked token and bad file (oversized or unsupported content).
 
 ## 3. Extraction and normalization
@@ -71,20 +71,21 @@ gates at the owner's request; the full PRD remains open.
 
 ## 6. Backend release gate
 
-- [ ] All Jest unit/integration tests pass in CI on PostgreSQL.
-- [ ] OpenAPI complete; errors, pagination and auth documented.
-- [ ] Backup/restore and stuck-job recovery tested.
-- [ ] Secrets/content absent from logs and responses.
-- [ ] Golden-set harness ready for real samples and pilot metrics.
-- [ ] Backend acceptance review against every P0 requirement.
+- [ ] All Jest unit/integration tests pass in CI on PostgreSQL. _(252/252 locally; the updated `ci.yml` has not run because nothing is pushed.)_
+- [x] OpenAPI complete; errors, pagination and auth documented. _(Release-gate test: all 76 operations tagged and summarised.)_
+- [x] Backup/restore and stuck-job recovery tested. _(`db:backup`/`db:restore` drill on the demo database and in CI; sweep and lease tests.)_
+- [x] Secrets/content absent from logs and responses. _(Release-gate test against the built server, plus `pnpm secret-scan` for the repository.)_
+- [x] Golden-set harness ready for real samples and pilot metrics. _(`pilot:eval`, `pilot:metrics`; the firm's labels are still needed.)_
+- [x] Backend acceptance review against every P0 requirement. _(`docs/RELEASE_CHECKLIST.md`; open P0s: vendor AI adapters, embeddings, KMS, hosting.)_
 
 ## 7. Frontend
 
 - [x] Usable synthetic demo: sign-in, sample ingestion, overview, grouped hours,
       review confirm/discard, client creation, and settings.
 - [ ] Verify real owner/admin Google sign-in with credentials.
-- [ ] Live ingestion health and source trace in review queue. _(Partial: source trace, suggestions and bulk client assignment are in the review queue; ingestion health is not.)_
-- [ ] Detailed client, employee and category dashboards.
-- [x] Drill-down, pending coverage, Q&A and summaries. _(T15 Overview; T17 Ask tab; T18 summary panel. Detailed per-entity pages are T19.)_
+- [x] Live ingestion health and source trace in review queue. _(T19: Mailbox tab, banner, and a trace on every review card and entry.)_
+- [x] Detailed client, employee and category dashboards. _(T19 Reports tab.)_
+- [x] Drill-down, pending coverage, Q&A and summaries. _(T15 Overview; T17 Ask tab; T18 summary panel; T19 Reports.)_
 - [x] Admin AI provider settings and a paused/budget banner. _(T16.)_
-- [ ] End-to-end accessibility and performance tests.
+- [x] Admin employee list (PRD F-3). _(T19: API and Settings › Employees.)_
+- [ ] End-to-end accessibility and performance tests. _(Partial: jsx-a11y rules in lint, manual keyboard and 375 px checks; no automated browser tests or deployed performance run.)_

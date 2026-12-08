@@ -13,7 +13,11 @@
     "lint": "eslint src test",
     "test:cov": "jest --coverage --runInBand",
     "migrate": "node --env-file-if-exists=.env scripts/migrate.cjs",
-    "seed:demo": "node --env-file-if-exists=.env scripts/seed-demo.cjs"
+    "seed:demo": "node --env-file-if-exists=.env scripts/seed-demo.cjs",
+    "pilot:metrics": "node --env-file-if-exists=.env dist/pilot-cli.js metrics",
+    "pilot:eval": "node --env-file-if-exists=.env dist/pilot-cli.js eval",
+    "db:backup": "node --env-file-if-exists=.env scripts/db-backup.cjs",
+    "db:restore": "node scripts/db-restore.cjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",

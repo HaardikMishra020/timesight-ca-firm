@@ -10,6 +10,7 @@ export class AdminError extends Error {
     readonly code:
       | 'NOT_FOUND'
       | 'NAME_TAKEN'
+      | 'EMAIL_TAKEN'
       | 'ALIAS_TAKEN'
       | 'LAST_ALIAS'
       | 'CLIENT_INACTIVE'
@@ -102,6 +103,74 @@ export async function updateCategory(
     }
     const after = await client.query(`SELECT ${categoryColumns} FROM categories WHERE id=$1`, [id]);
     await audit(client, adminUserId, 'category', id, 'update', before.rows[0], after.rows[0]);
+    return after.rows[0] as Record<string, unknown>;
+  });
+}
+
+export type EmployeeInput = { name: string; email: string };
+const employeeColumns = 'id,name,email,active';
+
+/** Every employee, active first, with entry counts; the list decides whose mail is read (PRD F-3). */
+export async function listEmployees(pool: Pool) {
+  const result = await pool.query(
+    `SELECT ${employeeColumns},
+       (SELECT count(*)::int FROM time_entries t WHERE t.employee_id=e.id AND t.status IN ('confirmed','needs_review'))
+         AS "entryCount",
+       (SELECT max(sent_at) FROM emails m WHERE m.employee_id=e.id) AS "lastEmailAt"
+     FROM employees e ORDER BY active DESC,name`,
+  );
+  return result.rows;
+}
+
+/** Adds an employee; mail from this address is read from the next sync. Emails are unique, any case. */
+export async function createEmployee(pool: Pool, adminUserId: string, input: EmployeeInput) {
+  return withTransaction(pool, async (client) => {
+    await requireAdmin(client, adminUserId);
+    const id = randomUUID();
+    try {
+      await client.query('SAVEPOINT create_employee');
+      await client.query('INSERT INTO employees(id,name,email) VALUES ($1,$2,$3)', [
+        id,
+        input.name,
+        input.email.toLowerCase(),
+      ]);
+    } catch (error) {
+      if (isUniqueViolation(error)) throw new AdminError('EMAIL_TAKEN');
+      throw error;
+    }
+    const created = await client.query(`SELECT ${employeeColumns} FROM employees WHERE id=$1`, [id]);
+    await audit(client, adminUserId, 'employee', id, 'create', null, created.rows[0]);
+    return created.rows[0] as Record<string, unknown>;
+  });
+}
+
+/**
+ * Renames an employee, changes their address, or deactivates or reactivates them. A deactivated
+ * employee's new mail is ignored at the next sync; their existing entries and reports stay.
+ */
+export async function updateEmployee(
+  pool: Pool,
+  adminUserId: string,
+  id: string,
+  patch: Partial<EmployeeInput> & { active?: boolean },
+) {
+  return withTransaction(pool, async (client) => {
+    await requireAdmin(client, adminUserId);
+    const before = await client.query(`SELECT ${employeeColumns} FROM employees WHERE id=$1 FOR UPDATE`, [id]);
+    if (!before.rows[0]) throw new AdminError('NOT_FOUND');
+    try {
+      await client.query('SAVEPOINT update_employee');
+      await client.query(
+        `UPDATE employees SET name=COALESCE($2,name),email=COALESCE($3,email),active=COALESCE($4,active),
+           updated_at=now() WHERE id=$1`,
+        [id, patch.name ?? null, patch.email?.toLowerCase() ?? null, patch.active ?? null],
+      );
+    } catch (error) {
+      if (isUniqueViolation(error)) throw new AdminError('EMAIL_TAKEN');
+      throw error;
+    }
+    const after = await client.query(`SELECT ${employeeColumns} FROM employees WHERE id=$1`, [id]);
+    await audit(client, adminUserId, 'employee', id, 'update', before.rows[0], after.rows[0]);
     return after.rows[0] as Record<string, unknown>;
   });
 }

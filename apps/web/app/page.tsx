@@ -2,18 +2,26 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { AiBanner, AiSettings, type AiStatus } from './ai-settings';
+import { EmployeesForm } from './employees';
 import { AskPanel, SummaryPanel } from './insights';
 import { API, api, failure, hours, isoDate } from './lib';
+import { IngestionStatus, MailboxPanel } from './mailbox';
+import { EntityReport, type Dimension, type Refs } from './reports';
+import { gmailLink, TraceDetails } from './trace';
 
-type Tab = 'overview' | 'ask' | 'review' | 'settings';
+type Tab = 'overview' | 'reports' | 'ask' | 'review' | 'mailbox' | 'settings';
 const TAB_LABELS: Record<Tab, string> = {
   overview: 'Overview',
+  reports: 'Reports',
   ask: 'Ask',
   review: 'Review queue',
+  mailbox: 'Mailbox',
   settings: 'Settings',
 };
+/** Tabs an Admin sees; the mailbox and its email trace are Admin-only in the API. */
+const ADMIN_TABS = new Set<Tab>(['mailbox']);
 type Named = { id: string; name: string };
-type Refs = { clients: Named[]; categories: Named[]; employees: Named[] };
+type User = { id: string; roles: string[]; email: string | null; mode: 'synthetic' | 'live' };
 type Period = { from: string; toExclusive: string; label: string | null };
 type Overview = {
   period: Period;
@@ -74,8 +82,6 @@ function change(current: number, previous: number) {
   const delta = Math.round(((current - previous) / previous) * 100);
   return `${delta > 0 ? '▲' : delta < 0 ? '▼' : ''} ${Math.abs(delta)}% vs previous period`;
 }
-/** Opens the source email in the firm mailbox; the message ID is Gmail's own hex ID. */
-const gmailLink = (id: string) => `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(id)}`;
 type Candidate = { clientId: string; score: number; name: string | null };
 type Review = {
   id: string;
@@ -129,7 +135,7 @@ function initialPeriod() {
 }
 
 export default function Page() {
-  const [user, setUser] = useState<{ id: string; roles: string[] } | null>(null);
+  const [user, setUser] = useState<User | null>(null);
   const [checking, setChecking] = useState(true);
   const [tab, setTab] = useState<Tab>('overview');
   const [error, setError] = useState('');
@@ -155,6 +161,8 @@ export default function Page() {
   const reviews = queue.items;
   const [settings, setSettings] = useState<Settings | null>(null);
   const [groupBy, setGroupBy] = useState<'client' | 'employee' | 'category'>('client');
+  const [selection, setSelection] = useState<{ dimension: Dimension; id: string }>({ dimension: 'client', id: '' });
+  const synthetic = user?.mode === 'synthetic';
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -174,6 +182,21 @@ export default function Page() {
         admin ? api<AiStatus>('/ai/status').catch(() => null) : Promise.resolve(null),
       ]);
       setRefs(r);
+      setSelection((current) =>
+        current.id
+          ? current
+          : {
+              ...current,
+              id:
+                r[
+                  current.dimension === 'client'
+                    ? 'clients'
+                    : current.dimension === 'employee'
+                      ? 'employees'
+                      : 'categories'
+                ][0]?.id ?? '',
+            },
+      );
       setReport(h);
       setGroups(g);
       setTrend(t);
@@ -192,7 +215,7 @@ export default function Page() {
   }, [filters, groupBy, reason, entryStatus, admin]);
 
   useEffect(() => {
-    api<{ id: string; roles: string[] }>('/auth/me')
+    api<User>('/auth/me')
       .then(setUser)
       .catch(() => setUser(null))
       .finally(() => setChecking(false));
@@ -207,7 +230,7 @@ export default function Page() {
     setError('');
     try {
       await api('/auth/demo', { method: 'POST' });
-      setUser(await api('/auth/me'));
+      setUser(await api<User>('/auth/me'));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Demo sign-in failed');
     } finally {
@@ -236,6 +259,15 @@ export default function Page() {
     const scope = chosen[0];
     return scope ? { scope, scopeId: filters[`${scope}Id`], ...range } : { scope: 'firm', ...range };
   }
+  /** The Overview's period, shared with the detailed reports. */
+  function range(): Record<string, string> {
+    return filters.period === 'custom'
+      ? { from: filters.from, toExclusive: filters.toExclusive }
+      : { period: filters.period };
+  }
+  const rangeText = report
+    ? `${report.period.label ? `${report.period.label}: ` : ''}${report.period.from} to ${isoDate(new Date(Date.parse(report.period.toExclusive) - 86_400_000))}`
+    : 'Selected period';
   function query(extra: Record<string, string> = {}) {
     const { period, from, toExclusive, ...rest } = filters;
     const range: Record<string, string> = period === 'custom' ? { from, toExclusive } : { period };
@@ -355,31 +387,29 @@ export default function Page() {
         </strong>
         <small>Firm workspace</small>
         <nav aria-label="Main navigation">
-          {(
-            [
-              ['overview', 'Overview'],
-              ['ask', 'Ask'],
-              ['review', 'Review queue'],
-              ['settings', 'Settings'],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              className={tab === key ? 'active' : ''}
-              onClick={() => setTab(key)}
-              aria-current={tab === key ? 'page' : undefined}
-            >
-              <i />
-              {label}
-              {key === 'review' && queue.total > 0 && <em>{queue.total}</em>}
-            </button>
-          ))}
+          {(Object.entries(TAB_LABELS) as Array<[Tab, string]>)
+            .filter(([key]) => admin || !ADMIN_TABS.has(key))
+            .map(([key, label]) => (
+              <button
+                key={key}
+                className={tab === key ? 'active' : ''}
+                onClick={() => setTab(key)}
+                aria-current={tab === key ? 'page' : undefined}
+              >
+                <i />
+                {label}
+                {key === 'review' && queue.total > 0 && <em>{queue.total}</em>}
+              </button>
+            ))}
         </nav>
         <div className="profile">
-          <span>FA</span>
+          <span aria-hidden="true">{(user.email ?? 'U').slice(0, 2).toUpperCase()}</span>
           <div>
-            <b>Firm admin</b>
-            <small>Sample workspace</small>
+            <b title={user.email ?? undefined}>{user.email ?? 'Signed in'}</b>
+            <small>
+              {user.roles.map((role) => role[0].toUpperCase() + role.slice(1)).join(' & ')} ·{' '}
+              {synthetic ? 'Sample workspace' : 'Firm workspace'}
+            </small>
           </div>
           <button onClick={() => void logout()}>Sign out</button>
         </div>
@@ -387,7 +417,19 @@ export default function Page() {
       <main className="main">
         <header className="topbar">
           <span>Timesight / {TAB_LABELS[tab]}</span>
-          <span className="status">Synthetic data</span>
+          <button className="topbar-signout" onClick={() => void logout()}>
+            Sign out
+          </button>
+          {synthetic ? (
+            <span
+              className="status synthetic"
+              title="Demo mode: sample employees, clients and timesheets. Not firm data."
+            >
+              Synthetic data
+            </span>
+          ) : (
+            <span className="status live">Live data</span>
+          )}
         </header>
         <div className="content">
           {error && (
@@ -396,6 +438,7 @@ export default function Page() {
             </div>
           )}
           {admin && <AiBanner status={aiStatus} open={() => setTab('settings')} />}
+          {admin && tab !== 'mailbox' && <IngestionStatus open={() => setTab('mailbox')} />}
           {tab === 'overview' && (
             <>
               <div className="heading">
@@ -589,6 +632,7 @@ export default function Page() {
                         <th>Hours</th>
                         <th>Work</th>
                         <th>Source</th>
+                        {admin && <th>Trace</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -612,6 +656,11 @@ export default function Page() {
                             </a>
                             <small> {x.source.sourceRef}</small>
                           </td>
+                          {admin && (
+                            <td>
+                              <TraceDetails emailId={x.source.emailId} entryId={x.id} />
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -665,6 +714,36 @@ export default function Page() {
                 </p>
                 <button onClick={() => setTab('review')}>Open review queue →</button>
               </div>
+              {admin && <IngestionStatus compact open={() => setTab('mailbox')} />}
+            </>
+          )}
+          {tab === 'reports' && (
+            <>
+              <div className="heading">
+                <div>
+                  <h1>Reports</h1>
+                  <p>One client, employee or category in detail, with the entries behind every figure.</p>
+                </div>
+              </div>
+              <EntityReport
+                refs={refs}
+                range={range()}
+                rangeText={rangeText}
+                admin={admin}
+                selection={selection}
+                select={setSelection}
+              />
+            </>
+          )}
+          {tab === 'mailbox' && admin && (
+            <>
+              <div className="heading">
+                <div>
+                  <h1>Mailbox</h1>
+                  <p>The Gmail connection, ingestion health and the source trace of each email.</p>
+                </div>
+              </div>
+              <MailboxPanel synthetic={synthetic} onChange={() => void load()} />
             </>
           )}
           {tab === 'ask' && (
@@ -691,7 +770,7 @@ export default function Page() {
                   {busy ? 'Refreshing…' : 'Refresh queue'}
                 </button>
               </div>
-              <SampleForm employees={refs.employees} onAdded={load} />
+              {synthetic && <SampleForm employees={refs.employees} onAdded={load} />}
               <div className="reason-filter" role="group" aria-label="Filter by reason">
                 <button className={reason === '' ? 'active' : ''} onClick={() => setReason('')}>
                   All <span>{queue.total}</span>
@@ -748,6 +827,7 @@ export default function Page() {
                   }}
                 />
               )}
+              {admin && <EmployeesForm onChange={() => void load()} />}
               {user.roles.includes('admin') && (
                 <MergeForm
                   refs={refs}
@@ -913,11 +993,7 @@ function ReviewCard({
             {entry.source.attachmentFilename ? `${entry.source.attachmentFilename} · ` : ''}
             {entry.source.sourceRef} · {entry.source.provider}
             {entry.source.model ? ` (${entry.source.model})` : ''} ·{' '}
-            <a
-              href={`https://mail.google.com/mail/u/0/#all/${encodeURIComponent(entry.source.gmailMessageId)}`}
-              target="_blank"
-              rel="noreferrer"
-            >
+            <a href={gmailLink(entry.source.gmailMessageId)} target="_blank" rel="noreferrer">
               Open email
             </a>{' '}
             ·{' '}
@@ -946,6 +1022,7 @@ function ReviewCard({
           ))}
         </div>
       </div>
+      <TraceDetails emailId={entry.source.emailId} entryId={entry.id} />
       <p className="suggestion">
         Suggestion: {suggestion.clientName ?? 'no client'} · {suggestion.categoryName ?? 'no category'} ·{' '}
         {suggestion.minutes ? `${hours(suggestion.minutes)} h` : 'no hours'} · {suggestion.workDate ?? 'no date'}

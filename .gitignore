@@ -11,3 +11,5 @@ coverage/
 tmp/
 apps/api/objects/
 
+backups/
+*.tsbuildinfo

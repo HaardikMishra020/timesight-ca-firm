@@ -44,12 +44,20 @@ planning DDL manually. Run `pnpm install --frozen-lockfile`, `pnpm lint`, and
 `pnpm format:check` for the repository quality gates. CI runs these checks,
 PostgreSQL integration tests, and both builds.
 
+## Operations
+
+`docs/OPERATIONS.md` covers backups (database, object store and keys), the restore drill, stuck-work
+recovery, the repository secret scan and the pilot commands (`pilot:metrics`, `pilot:eval`).
+`docs/RELEASE_CHECKLIST.md` maps every P0 requirement to its evidence and lists the external
+integrations that are still unverified. Run `pnpm secret-scan` before pushing; the repository is
+public.
+
 ## Current scope
 
-The API includes database migrations, synthetic ingestion, Google sign-in code,
-settings, review confirmation/discard, client creation and SQL hour reports.
-The Next.js interface covers sample sign-in, overview filters and breakdowns,
-review, sample ingestion and settings. Live Gmail sync, spreadsheet parsing,
-AI extraction, correction email handling, Q&A and summaries remain open in
-`TODOS.md`. Google sign-in needs real OAuth credentials for end-to-end testing;
-real timesheet samples will be used to validate the parsers later.
+The API covers sign-in, the Gmail grant and sync, spreadsheet and text extraction, matching,
+review, merges, email deletion, SQL reports, BYOK AI settings, validated Q&A and summaries. The
+web app has Overview, Reports (client, employee and category detail), Ask, Review queue,
+Mailbox (ingestion health and source trace) and Settings (firm rules, employees, merges, AI). All
+of it is tested only with synthetic fixtures and recorded Google and AI responses. No AI vendor
+adapter or embedding search is built yet, and live Google, a KMS and real timesheets are still to
+be tried; see `docs/RELEASE_CHECKLIST.md`.

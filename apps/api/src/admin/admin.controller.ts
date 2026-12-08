@@ -30,11 +30,14 @@ import {
   AdminError,
   approveLayout,
   createCategory,
+  createEmployee,
   listAliases,
   listCategories,
+  listEmployees,
   listPendingLayouts,
   removeAlias,
   updateCategory,
+  updateEmployee,
 } from './admin-reference';
 
 function adminHttpError(error: unknown): never {
@@ -49,6 +52,7 @@ function adminHttpError(error: unknown): never {
     case 'NOT_FOUND':
       throw new NotFoundException(error.code);
     case 'NAME_TAKEN':
+    case 'EMAIL_TAKEN':
     case 'ALIAS_TAKEN':
     case 'LAST_ALIAS':
     case 'LAYOUT_APPROVED':
@@ -70,6 +74,8 @@ const categorySchema = z
     sortOrder: z.number().int().min(0).max(100_000).optional(),
   })
   .strict();
+
+const employeeSchema = z.object({ name: z.string().trim().min(1).max(120), email: z.email().trim().max(254) }).strict();
 
 const mergeSchema = z.object({ targetId: z.uuid(), dryRun: z.boolean().default(false) }).strict();
 
@@ -109,6 +115,40 @@ export class AdminController {
       raw,
     );
     return updateCategory(this.database.pool, request.user!.id, id, input).catch(adminHttpError);
+  }
+
+  @Get('employees')
+  @ApiOperation({
+    summary: 'All employees, active first, with entry counts and last email; only active senders are read',
+  })
+  employees() {
+    return listEmployees(this.database.pool);
+  }
+
+  @Post('employees')
+  @ApiOperation({ summary: 'Add an employee; mail from their address is read from the next sync (audited)' })
+  async createEmployee(@Body() raw: unknown, @Req() request: AuthenticatedRequest) {
+    return createEmployee(this.database.pool, request.user!.id, parseInput(employeeSchema, raw)).catch(adminHttpError);
+  }
+
+  @Patch('employees/:id')
+  @ApiOperation({
+    summary: 'Rename, change the address of, deactivate or reactivate an employee; entries stay (audited)',
+  })
+  async updateEmployee(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() raw: unknown,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    const input = parseInput(
+      employeeSchema
+        .partial()
+        .extend({ active: z.boolean().optional() })
+        .strict()
+        .refine((value) => Object.values(value).some((field) => field !== undefined), 'No changes given'),
+      raw,
+    );
+    return updateEmployee(this.database.pool, request.user!.id, id, input).catch(adminHttpError);
   }
 
   @Post('categories/:id/merge')
