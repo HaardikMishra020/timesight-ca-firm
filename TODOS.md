@@ -1,6 +1,6 @@
 # Project todos
 
-**Status (8 December 2026):** T01–T07 are done, with 97 tests passing. T05–T07 are verified only with recorded Gmail responses and the local object store; live Google, KMS and deployment storage checks still need credentials and the hosting choice. The earlier code-only rule was lifted for this pass. Evidence is in `PROGRESS.md`.
+**Status (8 December 2026):** T01–T08 are done, with 134 tests passing. T05–T08 are verified only with recorded Gmail responses, synthetic fixtures and the local object store; live Google, KMS, deployment storage and real timesheet samples are still needed. Evidence is in `PROGRESS.md`.
 
 Each item is complete only when code, tests and documentation agree. See
 `PROGRESS.md` for current evidence and `docs/IMPLEMENTATION_TASKS.md` for
@@ -30,23 +30,23 @@ gates at the owner's request; the full PRD remains open.
 
 - [x] Poll scheduler, incremental history cursor and expired-cursor recovery. _(The worker process has not been run live.)_
 - [x] Verify active sender before storing body or attachments. _(Uses the `From` header only; add a DKIM/SPF `Authentication-Results` check before trusting live mail.)_
-- [ ] Store raw messages/attachments and message metadata securely. _(Partial: raw MIME is encrypted, with checksum and size saved, behind the `ObjectStore` adapter; splitting out attachments is T08; no deployment store yet.)_
+- [x] Store raw messages/attachments and message metadata securely. _(Raw MIME and spreadsheet attachments are encrypted, with checksum and size saved, behind the `ObjectStore` adapter; no deployment store yet.)_
 - [x] Idempotent Gmail ID constraint and job deduplication/retry/sweeper; failed jobs re-queued on reconnect.
-- [ ] Email state machine and ingestion health endpoints/alerts. _(Partial: `GET /gmail/health` exists; nothing moves emails past `queued` (T08); no alerts.)_
+- [ ] Email state machine and ingestion health endpoints/alerts. _(Partial: queued → processed/partial/failed/ignored with lease, retry and backoff, plus `GET /gmail/health`; no alerts yet.)_
 - [x] Tests for duplicate delivery, removed sender, revoked token and bad file (oversized or unsupported content).
 
 ## 3. Extraction and normalization
 
-- [ ] Parse .xlsx, .xls and .csv with multi-sheet/layout mapping cache.
+- [x] Parse .xlsx, .xls and .csv with multi-sheet/layout mapping cache. _(SheetJS 0.20.3; the Admin layout-approval endpoint is part of T12; real samples still to check.)_
 - [ ] Extract text lines via versioned AI gateway and strict DTO schema.
 - [x] Deterministic hours parser; reject missing or invalid hours.
 - [x] Date resolver including accepted sent-date fallback in firm timezone.
-- [ ] Employee from verified sender only; validate per-line/day/future limits.
+- [ ] Employee from verified sender only; validate per-line/day/future limits. _(Partial: sender-based employee, the per-line limit and the day and future-date checks run in ingestion; the boundary tests are part of T10.)_
 - [ ] Client seed/import, aliases, exact/fuzzy match and ambiguity handling.
 - [ ] Category defaults, admin edits, learned examples and classification.
 - [ ] Record run/provider/model/prompt, field confidence and review reasons.
 - [ ] Transactional pending reprocessing with confirmed-entry guard.
-- [ ] Unit and fixture tests for each format, rule and replay path.
+- [ ] Unit and fixture tests for each format, rule and replay path. _(Partial: each format and the T08 rules are covered; the replay path is T11.)_
 
 ## 4. Review, corrections and privacy
 

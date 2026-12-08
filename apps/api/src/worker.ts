@@ -2,12 +2,14 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { GmailSyncService } from './gmail/gmail-sync.service';
+import { EmailProcessingService } from './ingestion/email-processor';
 import { loadConfig } from './config';
 
 async function main() {
   loadConfig();
   const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error', 'warn'] });
   const sync = app.get(GmailSyncService);
+  const emails = app.get(EmailProcessingService);
   const discover = async () => {
     try {
       await sync.discover();
@@ -19,7 +21,10 @@ async function main() {
     try {
       await sync.sweep();
       while (await sync.processOne()) {
-        /* drain ready work */
+        /* drain ready Gmail jobs */
+      }
+      while (await emails.processOne()) {
+        /* drain queued emails into extraction runs */
       }
     } catch {
       process.stderr.write('Gmail worker iteration failed\n');

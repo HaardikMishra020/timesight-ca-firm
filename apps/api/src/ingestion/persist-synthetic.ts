@@ -1,7 +1,6 @@
 import type { Pool } from 'pg';
 import { randomUUID } from 'node:crypto';
-import { normalizeClientName } from '../domain/client-name';
-import { decideConfirmation } from '../domain/confirmation';
+import { insertEntries } from './persist-lines';
 import { parseSyntheticBody } from './synthetic-parser';
 
 export type SyntheticEmail = {
@@ -70,85 +69,27 @@ export async function persistSyntheticEmail(pool: Pool, email: SyntheticEmail): 
     );
 
     const lines = parseSyntheticBody(email.body, email.sentAt, settings.rows[0]!.timezone);
-    let pending = 0;
-    for (const line of lines) {
-      const alias = await client.query<{ client_id: string }>(
-        'SELECT client_id FROM client_aliases WHERE normalized_text = $1',
-        [normalizeClientName(line.clientRaw)],
-      );
-      const clientId = alias.rows[0]?.client_id ?? null;
-      const categoryName = /gstr|\bgst\b|itc/i.test(line.description)
-        ? 'GST'
-        : /\bitr\b|income tax/i.test(line.description)
-          ? 'Income Tax Filing'
-          : /audit/i.test(line.description)
-            ? 'Audit'
-            : null;
-      const category = categoryName
-        ? await client.query<{ id: string }>('SELECT id FROM categories WHERE name = $1 AND active = true', [
-            categoryName,
-          ])
-        : null;
-      const categoryId = category?.rows[0]?.id ?? null;
-      await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [
-        employee.rows[0]!.id,
-        line.workDate,
-      ]);
-      const daily = await client.query<{ minutes: string }>(
-        `SELECT COALESCE(SUM(minutes),0)::bigint AS minutes
-        FROM time_entries WHERE employee_id = $1 AND work_date = $2
-          AND status IN ('confirmed','needs_review')`,
-        [employee.rows[0]!.id, line.workDate],
-      );
-      const decision = decideConfirmation({
-        confidence: { client: clientId ? 1 : 0, category: categoryId ? 0.98 : 0, hours: line.minutes ? 1 : 0 },
+    const pending = await insertEntries(
+      client,
+      {
+        emailId,
+        runId,
+        employeeId: employee.rows[0]!.id,
+        sentAt: email.sentAt,
+        timezone: settings.rows[0]!.timezone,
         threshold: Number(settings.rows[0]!.confidence_threshold),
+      },
+      lines.map((line) => ({
+        sourceRef: line.sourceRef,
+        clientRaw: line.clientRaw,
+        categoryRaw: null,
+        description: line.description,
         minutes: line.minutes,
-        clientId,
-        categoryId,
         workDate: line.workDate,
-        employeeDayMinutes: Number(daily.rows[0]?.minutes ?? 0) + (line.minutes ?? 0),
-        sentDateInferred: line.workDateInferred,
-      });
-      if (decision.status === 'needs_review') pending++;
-      const entryId = randomUUID();
-      await client.query(
-        `INSERT INTO time_entries
-        (id,email_id,extraction_run_id,employee_id,client_id,client_name_raw,category_id,
-         description,minutes,work_date,work_date_inferred,status,confirmation_source,confirmed_at,
-         source_ref,confidence_overall,confidence_client,confidence_category,confidence_hours,confidence_date)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
-        [
-          entryId,
-          emailId,
-          runId,
-          employee.rows[0]!.id,
-          clientId,
-          line.clientRaw,
-          categoryId,
-          line.description,
-          line.minutes,
-          line.workDate,
-          line.workDateInferred,
-          decision.status,
-          decision.status === 'confirmed' ? 'auto' : null,
-          decision.status === 'confirmed' ? new Date() : null,
-          line.sourceRef,
-          decision.overall,
-          clientId ? 1 : 0,
-          categoryId ? 0.98 : 0,
-          line.minutes ? 1 : 0,
-          1,
-        ],
-      );
-      for (const reason of decision.reasons) {
-        await client.query('INSERT INTO review_reasons(id,entry_id,code) VALUES ($1,$2,$3)', [
-          randomUUID(),
-          entryId,
-          reason,
-        ]);
-      }
-    }
+        workDateInferred: line.workDateInferred,
+        dateInvalid: false,
+      })),
+    );
     await client.query('UPDATE extraction_runs SET status = $1, updated_at = now() WHERE id = $2', [
       'completed',
       runId,

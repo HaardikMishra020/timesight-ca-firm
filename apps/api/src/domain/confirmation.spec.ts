@@ -27,3 +27,19 @@ describe('auto-confirmation', () => {
     );
   });
 });
+
+describe('unreadable content dates', () => {
+  test('an unreadable date is its own review reason, not the sent-date fallback', () => {
+    const { decideConfirmation: decide } = jest.requireActual('./confirmation') as typeof import('./confirmation');
+    const result = decide({
+      confidence: { client: 1, category: 1, hours: 1 },
+      threshold: 0.85,
+      minutes: 60,
+      clientId: 'c',
+      categoryId: 'k',
+      workDate: null,
+      dateInvalid: true,
+    });
+    expect(result).toEqual({ status: 'needs_review', overall: 1, reasons: ['invalid_date'] });
+  });
+});

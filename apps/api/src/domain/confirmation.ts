@@ -10,6 +10,8 @@ export function decideConfirmation(input: {
   workDate: string | null;
   employeeDayMinutes?: number;
   sentDateInferred?: boolean;
+  /** Content had a date that could not be read; distinct from an absent date. */
+  dateInvalid?: boolean;
   todayDate?: string;
 }): ConfirmationDecision {
   if (input.threshold < 0 || input.threshold > 1) throw new Error('Invalid threshold');
@@ -21,7 +23,8 @@ export function decideConfirmation(input: {
   if (!input.clientId) reasons.push('unknown_client');
   if (!input.categoryId) reasons.push('uncertain_category');
   if (input.minutes === null || input.minutes <= 0 || input.minutes > 960) reasons.push('invalid_hours');
-  if (!input.workDate) reasons.push('missing_date');
+  if (input.dateInvalid) reasons.push('invalid_date');
+  else if (!input.workDate) reasons.push('missing_date');
   if (input.workDate && input.todayDate && input.workDate > input.todayDate) reasons.push('future_date');
   if ((input.employeeDayMinutes ?? 0) > 720) reasons.push('unusual_day_total');
   if (overall < input.threshold) reasons.push('low_confidence');

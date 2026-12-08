@@ -1,5 +1,67 @@
 # Progress and restart point
 
+## 8 December 2026: T08 spreadsheet and text extraction
+
+Queued Gmail emails now become extraction runs and time entries. The work uses only synthetic fixtures, which are generated at test time; no binary files or real firm data are committed.
+
+**Checks run on the working tree:**
+
+- `pnpm test:api` with `TEST_DATABASE_URL`: 134/134 pass in 19 suites (was 97).
+- `pnpm build:api`, `pnpm build:web`, `pnpm lint`, `pnpm format:check` and `pnpm install --frozen-lockfile` all pass.
+- Migration 0006 is applied to `timesight_test` only. `timesight_demo` still needs 0004–0006.
+
+**Dependency change:**
+
+- `xlsx@0.18.5` (npm, with known advisories) is replaced by SheetJS **0.20.3**, the vendor's latest, which is distributed only from `https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz`. Its integrity hash is pinned in `pnpm-lock.yaml`, and CI needs network access to that host.
+- The unused `@types/mailparser` stub is removed (`mailparser` ships its own types).
+
+**What was built:**
+
+- **MIME parsing** (`src/extraction/mime.ts`): reads body text (HTML is converted to text when there is no plain-text part) and attachments. Spreadsheets are picked by extension and confirmed by their opening bytes (ZIP for xlsx, OLE for xls, non-binary for csv). A file whose extension and content disagree is not stored. Inline images and other file types are ignored.
+- **Spreadsheets** (`src/extraction/sheet-parser.ts`): reads xlsx, xls and csv, up to 20 sheets, 5,000 rows and 50 columns each. Only cell values are read; formulas, HTML and macros are not evaluated.
+  - The header row is found within the first 15 rows by known column names for client, hours, category, description and date.
+  - A layout is auto-approved only when exactly one column matches each role.
+  - Blank rows and total rows are skipped.
+  - Plain numbers are read as decimal hours, cells formatted as `h:mm` as durations, and date serials from both date systems are converted.
+  - CSV is read as text so `07/12/2026` stays day-first.
+- **Layout cache:** each layout is keyed by a fingerprint of its header row.
+  - Detected layouts are saved approved.
+  - Ambiguous or unrecognized layouts are saved as `approved=false` with `{"status":"awaiting_admin_mapping"}`, and the email fails with `layout_unrecognized`.
+  - An Admin-approved mapping for the same fingerprint is reused for later emails. Approval is a direct database update until T12 adds an endpoint.
+- **Text bodies** (`src/extraction/text-parser.ts`): reads `Client | Description | Duration | Optional date` lines separated by `|` or tabs. Greetings and prose are skipped, and reading stops at a signature or quoted reply. Free-form prose is left for T09.
+- **Source references:**
+  - Spreadsheet lines: `att:<part>:sheet:<index>:row:<n>`.
+  - Body lines: `body:<sha256-12>:<occurrence>`, which stays the same when unrelated lines move.
+- **Dates** (`src/domain/dates.ts`): content dates in ISO, day-first numeric (DD/MM/YYYY) or month-name forms. A date that cannot be read gets its own `invalid_date` review reason; only an absent date uses the sent-date fallback.
+- **Validation:** the ingestion path now flags `future_date` using the firm-timezone date.
+- **Pipeline** (`src/ingestion/email-processor.ts`, run by the worker after Gmail jobs):
+  - Claiming an email sets a 15-minute lease, which recovers from a worker crash.
+  - It reads the encrypted raw message, stores each spreadsheet attachment encrypted, and writes `email_attachments` rows with the checksum, size, extraction status and line count.
+  - Body lines are used **only when no attachment produced lines**, so a body that restates an attached sheet is not counted twice.
+  - The run, attachments, layout mappings, entries, review reasons and email status commit in **one transaction**.
+  - Email status ends as `processed`, `partial` (entries need review, or some part failed), `failed` (nothing read and a part failed) or `ignored` (no timesheet content). Codes go in `status_reason`.
+  - A transient error retries with backoff up to 6 attempts, then the email fails with a failed run. A missing or corrupt raw object and an unreadable MIME message fail permanently.
+  - Synthetic demo emails are never picked up.
+- **Shared persistence:** `src/ingestion/persist-lines.ts` now holds the validation, matching and insert logic, and the synthetic fixture path uses it too. Client aliases match only active, unmerged clients. Categories match by exact name first, then by keyword.
+- **Tests:**
+  - `src/extraction/extraction.spec.ts` covers each format, multiple sheets, serials and time formats, invalid durations, ambiguous and unrecognized headers, fingerprint stability, a corrupt workbook, text parsing and MIME classification.
+  - New date and confirmation cases.
+  - `test/email-processing.int.spec.ts` (10 tests) covers xlsx with a restating body, a text-only body with the timezone fallback, xls and csv together, malformed and mislabelled files with earlier entries untouched, the layout cache with Admin approval, an ignored email, storage retry and retry exhaustion, a missing raw object, crash lease recovery, and synthetic emails being skipped.
+- **Bugs caught by these tests and fixed:**
+  - SheetJS discards number formats unless `cellNF` is set, so `h:mm` hours would have been read as decimal hours.
+  - A corrupt ZIP was being reported as "encrypted"; only a real "password-protected" error counts as encrypted now.
+
+**Still open after T08:**
+
+- **Admin layouts:** no endpoint to approve a layout or reprocess an email yet (T11/T12).
+- **Fuzzy matching:** fuzzy client and category matching (T10).
+- **AI extraction:** free-form text and AI extraction (T09).
+- **Sender spoofing:** the `From`-header spoofing risk noted below is still open.
+- **Real samples:** real timesheet samples are needed to check format coverage.
+- **Date order:** numeric dates are assumed day-first.
+
+**Next:** T09 (versioned AI extraction gateway) and T10 (normalization and matching). T11 (reprocessing) and T12 (review APIs, including layout approval) follow. T15 can run alongside.
+
 ## 8 December 2026: T04–T07 finished and verified with recorded responses
 
 The owner lifted the code-only rule for this pass. T04–T07 now have tests, and the bugs found in the audit below are fixed. Nothing here has been tried with live Google credentials or a deployment object store.
@@ -56,7 +118,7 @@ The owner lifted the code-only rule for this pass. T04–T07 now have tests, and
 
 **Task status:** T01–T07 are done; T05–T07 are verified with recorded responses only. T08–T20 have not started; only the earlier synthetic demo pieces exist (the fixture parser, review confirm/discard, client creation and basic reports).
 
-**Next:** T08, MIME and attachment parsing that turns queued emails into extraction runs and replaces `xlsx@0.18.5`. Then T09 and T10. T15 (SQL-only reporting role and permissions) can run alongside them.
+**Next (superseded):** T08 is now done; see the section above.
 
 ## 8 December 2026: earlier status audit (history)
 
