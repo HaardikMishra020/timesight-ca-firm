@@ -109,6 +109,19 @@ export class EvidenceMismatch extends Error {
   }
 }
 
+/** Client confidence when the model's client is not written in the entry's evidence. */
+export const UNQUOTED_CLIENT_CONFIDENCE = 0.3;
+
+/**
+ * Words of the client name (3+ letters or digits) that the evidence does not contain. A model may
+ * invent or swap a name ("Gupta Traders" for "worked with mehta traders"); fuzzy matching could then
+ * link a real client, so such an entry keeps the name only as a suggestion for review.
+ */
+export function clientWordsMissing(client: string | null, evidence: string) {
+  const quote = squash(evidence);
+  return (squash(client ?? '').match(/[a-z0-9]{3,}/g) ?? []).filter((word) => !quote.includes(word));
+}
+
 /**
  * The prompt lists categories as "Name: description"; small local models sometimes copy the whole
  * line ("GST: Goods and services tax returns"). Category names contain no ": ", so keep the name.
@@ -130,8 +143,8 @@ const bareDate = (text: string) =>
  * evidence is not in the email fails the whole response. Hours not present in the entry's quoted
  * evidence are discarded, so an unsupported value goes to review instead of being trusted. A date
  * only has to appear somewhere in the email: one written once ("On 6 Dec, A then B") covers every
- * entry after it, while the per-entry quote usually does not repeat it. Exact repeats of an entry
- * are dropped.
+ * entry after it, while the per-entry quote usually does not repeat it. A client not written in its
+ * evidence is kept only as a low-confidence suggestion. Exact repeats of an entry are dropped.
  */
 export function linesFromTextExtraction(sanitizedBody: string, extraction: TextExtraction): ExtractedLine[] {
   const body = squash(sanitizedBody);
@@ -172,6 +185,7 @@ export function linesFromTextExtraction(sanitizedBody: string, extraction: TextE
     // "2-3 hours": the model may quote only "3 hours", but a range is not a duration to trust.
     const minutes =
       hoursText && !misattached && !insideRange(evidence, squash(hoursText)) ? parseMinutes(hoursText) : null;
+    const unquotedClient = clientWordsMissing(entry.client, entry.evidence).length > 0;
     return {
       sourceRef: `body:${hash}:${occurrence}`,
       clientRaw: entry.client?.trim() ?? '',
@@ -182,7 +196,9 @@ export function linesFromTextExtraction(sanitizedBody: string, extraction: TextE
       dateInvalid: Boolean(dateText) && workDate === null && !relative,
       ...(relative ? { relativeDate: relative } : {}),
       aiConfidence: {
-        client: entry.confidence.client,
+        client: unquotedClient
+          ? Math.min(entry.confidence.client, UNQUOTED_CLIENT_CONFIDENCE)
+          : entry.confidence.client,
         category: entry.confidence.category,
         hours: minutes === null ? 0 : entry.confidence.hours,
       },

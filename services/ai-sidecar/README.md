@@ -6,7 +6,8 @@ A small Python service that runs open-source models next to Timesight, on our ow
   (`BAAI/bge-small-en-v1.5`, MIT licence, 384 dimensions, CPU). Timesight uses them to suggest
   clients by meaning ("the cloth mill people" → the textile clients). A client found only this way
   is always a suggestion for review, never auto-confirmed.
-- **Day 3 (planned):** LangGraph extraction flows, offered as an OpenAI-compatible "model".
+- **Day 3:** `POST /v1/chat/completions` with model `timesight-extract-graph`, a LangGraph flow
+  (extract → check → repair, at most 2 rounds) on the local Ollama model, in the OpenAI shape.
 
 Texts sent to the sidecar are not logged or stored.
 
@@ -30,14 +31,17 @@ worker. Client aliases are embedded automatically the next time an email needs A
 | ------------------ | ------------------------ | ----------------------------------------------- |
 | `EMBEDDING_MODEL`  | `BAAI/bge-small-en-v1.5` | Any sentence-transformers model on Hugging Face |
 | `EMBEDDING_DEVICE` | `cpu`                    | `cuda` with a CUDA build of PyTorch             |
+| `OLLAMA_URL`       | `http://127.0.0.1:11434` | Ollama server used by the graph                 |
+| `GRAPH_LLM`        | `qwen3.5:4b`             | Ollama model the graph calls                    |
 
 ## Endpoints
 
-| Method | Path          | Purpose                                                    |
-| ------ | ------------- | ---------------------------------------------------------- |
-| GET    | `/health`     | Liveness                                                   |
-| GET    | `/embed/info` | Model name and dimensions                                  |
-| POST   | `/embed`      | `{"texts": [...]}` (1–256, 512 chars each) → `{"vectors"}` |
+| Method | Path                   | Purpose                                                    |
+| ------ | ---------------------- | ---------------------------------------------------------- |
+| GET    | `/health`              | Liveness                                                   |
+| GET    | `/embed/info`          | Model name and dimensions                                  |
+| POST   | `/v1/chat/completions` | model `timesight-extract-graph` (OpenAI shape)             |
+| POST   | `/embed`               | `{"texts": [...]}` (1–256, 512 chars each) → `{"vectors"}` |
 
 ## Test
 

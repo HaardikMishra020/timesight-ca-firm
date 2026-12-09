@@ -422,6 +422,17 @@ integration('Example timesheet emails, end to end on PostgreSQL (recorded AI)', 
     ]);
   });
 
+  test('a real client name the evidence never writes is a suggestion in review, not a confirmed entry', async () => {
+    // A local model answered a real client's name ("Gupta") for work the email says was for Mehta.
+    const body = `Helped gupta with filing, then worked with ${names.mehta} on gst work for 1.5hrs.`;
+    const clause = `then worked with ${names.mehta} on gst work for 1.5hrs`;
+    provider.script(prose({ client: names.gupta, category: 'GST', hours_text: '1.5hrs', evidence: clause }));
+    const { id } = await send(body);
+    const [row] = await entries(id);
+    expect(row).toMatchObject({ client_id: ids.gupta, minutes: 90, status: 'needs_review' });
+    expect(Number(row!.confidence_client)).toBeCloseTo(0.3);
+  });
+
   test('24, 25: a revised timesheet is flagged; an instruction to log 100 hours confirms nothing', async () => {
     const revised = `Morning: 2.5h GST filing for ${names.mehta}.`;
     provider.script(prose({ client: names.mehta, category: 'GST', hours_text: '2.5h', evidence: revised }));

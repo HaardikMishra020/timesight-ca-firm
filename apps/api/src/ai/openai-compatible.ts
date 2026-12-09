@@ -158,6 +158,19 @@ export const ollamaProvider: AiProviderFactory = (credentials) =>
     extraFields: () => ({ reasoning_effort: 'none' }),
   });
 
+/** A server on this machine (Ollama, the AI sidecar's LangGraph flow, llama.cpp) needs no key. */
+export function isLocalUrl(value: string | null | undefined) {
+  if (!value) return false;
+  try {
+    return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(value).hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** Any other OpenAI-compatible service; the connection must give its base URL. */
 export const openAiCompatibleProvider: AiProviderFactory = (credentials) =>
-  new OpenAiCompatibleProvider(credentials, { type: 'openai_compatible' });
+  new OpenAiCompatibleProvider(credentials, {
+    type: 'openai_compatible',
+    keyOptional: isLocalUrl(credentials.baseUrl),
+  });

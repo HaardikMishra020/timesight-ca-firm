@@ -136,3 +136,64 @@ year), 4 sidecar tests pass, lint, format and API build clean.
 2. In `apps/api/.env` add `EMBEDDING_SERVICE_URL=http://127.0.0.1:8100`; restart API and worker.
 3. Send an email naming a client informally, for example "2h GST for the cloth mill people". It
    should arrive in review with the textile client suggested.
+
+## Day 3 (9 Dec 2026): LangGraph extraction flow
+
+### What was built
+
+A LangGraph flow in the sidecar (`services/ai-sidecar/app/graph.py`, LangGraph 1.3), offered as
+an OpenAI-compatible model named **`timesight-extract-graph`** at `http://127.0.0.1:8100/v1`:
+
+```
+extract (local LLM) ──► check (deterministic) ──ok──► answer
+                          ▲        │ problems
+                          │        ▼
+                          └── repair (local LLM, told exactly what is wrong; at most 2 rounds)
+```
+
+- **check** mirrors Timesight's rules and phrases each problem as an instruction: valid JSON that
+  matches the request's JSON Schema, evidence copied word for word from the email, hours inside the
+  evidence, **the client written in the evidence**, no repeated entries, and (first round only) a
+  client left empty although the evidence may name one.
+- **repair** sends the model its own answer plus the list of problems and asks for the complete,
+  corrected JSON. After two rounds the last answer is returned as it is.
+- Timesight still validates the final answer exactly as before; the flow only raises the
+  first-pass success rate. Token usage is summed over all rounds, so usage logs stay honest. The
+  reply carries the node trace and repair count (no content).
+- Timesight side: the generic **openai compatible** provider no longer needs an API key when its
+  base URL is on this machine, so the sidecar is added like any other connection.
+
+LangGraph ideas this shows: shared typed state, nodes, a conditional edge, a bounded loop, and
+deterministic tools inside an LLM flow.
+
+### Scorecard (same 12 emails as Day 1)
+
+| Configuration             | Valid | Score       | Avg time | Repairs used                 |
+| ------------------------- | ----- | ----------- | -------- | ---------------------------- |
+| `qwen2.5:7b`, single call | 12/12 | 54/68 (79%) | 6.6 s    |                              |
+| `qwen2.5:7b` in the graph | 12/12 | 66/68 (97%) | 7.3 s    | 4 of 12 emails, 1 round each |
+| `qwen3.5:4b`, single call | 12/12 | 65/68 (96%) | 6.3 s    |                              |
+| `qwen3.5:4b` in the graph | 12/12 | 65/68 (96%) | 4.0 s    | none needed                  |
+
+What the repairs fixed with the 7b model: two entries with `client: null` although the client was
+named ("Sharma & Sons"), and an **invented client**: for "worked with mehta traders … 1.5hrs" the
+model answered "Gupta Traders". Timesight's fuzzy matching could have linked that to a real Gupta
+client, so this check matters beyond local models: **Timesight now applies it to every provider**
+(Groq included). A client whose name is not written in the entry's evidence keeps the name only as a
+suggestion, with client confidence 0.3, so the entry goes to review (`clientWordsMissing` in
+`apps/api/src/ai/tasks.ts`). The remaining misses (Patel Sons call classed
+as a tax notice; Hinglish "2 ghante") are a judgement call and a Timesight parser gap.
+
+Takeaway: a check-and-repair loop lets a weaker model reach the stronger model's accuracy at a
+small time cost, and it costs nothing when the first answer is already right.
+
+### How to try it in Timesight
+
+1. Run Ollama and the sidecar (`GRAPH_LLM` picks the Ollama model, default `qwen3.5:4b`).
+2. Settings → AI → Add a connection: provider **openai compatible**, base URL
+   `http://127.0.0.1:8100/v1`, model `timesight-extract-graph`, no key.
+3. Routing: per task, send **text extraction** to it; other tasks can stay on Ollama directly.
+
+### Checks
+
+312 API tests and 12 sidecar tests pass; lint, format and API build clean.

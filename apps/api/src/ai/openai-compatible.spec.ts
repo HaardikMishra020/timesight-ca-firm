@@ -4,6 +4,7 @@ import {
   OpenAiCompatibleProvider,
   groqProvider,
   ollamaProvider,
+  openAiCompatibleProvider,
 } from './openai-compatible';
 import { AiProviderError, type AiRequest } from './provider';
 
@@ -173,6 +174,40 @@ describe('OpenAI-compatible adapter', () => {
       { type: 'ollama', keyOptional: true, fetchImpl: keyed.impl },
     ).complete(request, new AbortController().signal);
     expect((keyed.calls[0]!.init.headers as Record<string, string>).authorization).toBe(`Bearer ${KEY}`);
+  });
+
+  test('a generic OpenAI-compatible server needs a key unless it runs on this machine', async () => {
+    const local = openAiCompatibleProvider({ apiKey: null, baseUrl: 'http://127.0.0.1:8100/v1' });
+    const remote = openAiCompatibleProvider({ apiKey: null, baseUrl: 'https://llm.example.com/v1' });
+    // The remote one is refused before any call; the local one gets as far as the network.
+    await expect(remote.complete(request, new AbortController().signal)).rejects.toMatchObject({
+      code: 'AI_AUTH_FAILED',
+    });
+    await expect(local.complete(request, AbortSignal.abort())).rejects.toMatchObject({ code: 'AI_TIMEOUT' });
+  });
+
+  test("the sidecar's LangGraph reply (with its extra graph field) parses like any other", async () => {
+    const { impl, calls } = fakeFetch({
+      status: 200,
+      body: {
+        model: 'timesight-extract-graph',
+        choices: [{ index: 0, message: { role: 'assistant', content: '{"ok":true}' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 1400, completion_tokens: 300, total_tokens: 1700 },
+        graph: { trace: ['extract', 'check', 'repair', 'check'], repairs: 1, open_problems: 0 },
+      },
+    });
+    const sidecar = new OpenAiCompatibleProvider(
+      { apiKey: null, baseUrl: 'http://127.0.0.1:8100/v1' },
+      { type: 'openai_compatible', keyOptional: true, fetchImpl: impl },
+    );
+    await expect(
+      sidecar.complete({ ...request, model: 'timesight-extract-graph' }, new AbortController().signal),
+    ).resolves.toEqual({
+      output: { ok: true },
+      model: 'timesight-extract-graph',
+      usage: { inputTokens: 1400, outputTokens: 300 },
+    });
+    expect(calls[0]!.url).toBe('http://127.0.0.1:8100/v1/chat/completions');
   });
 
   test('the registered Ollama factory defaults to this machine', async () => {

@@ -2,6 +2,8 @@ import type { SheetTable } from '../extraction/sheet-parser';
 import {
   categoryName,
   checkLayoutProposal,
+  clientWordsMissing,
+  UNQUOTED_CLIENT_CONFIDENCE,
   EvidenceMismatch,
   linesFromTextExtraction,
   sanitizeEmailText,
@@ -163,6 +165,35 @@ describe('AI text extraction output', () => {
     expect(categoryName('ROC / Company Law Compliance')).toBe('ROC / Company Law Compliance');
     expect(categoryName('  ')).toBeNull();
     expect(categoryName(null)).toBeNull();
+  });
+
+  test('a client not written in its evidence stays only a low-confidence suggestion', () => {
+    // qwen2.5:7b answered "Gupta Traders" for "worked with mehta traders"; Gupta is a real client.
+    const email = 'helped gupta with filing, then worked with mehta traders on gst work for 1.5hrs';
+    const [invented] = linesFromTextExtraction(email, {
+      entries: [
+        entry({
+          client: 'Gupta Traders',
+          hours_text: '1.5hrs',
+          evidence: 'then worked with mehta traders on gst work for 1.5hrs',
+        }),
+      ],
+    });
+    expect(invented!.clientRaw).toBe('Gupta Traders');
+    expect(invented!.minutes).toBe(90);
+    expect(invented!.aiConfidence!.client).toBe(UNQUOTED_CLIENT_CONFIDENCE);
+
+    // Names written in the evidence keep the model's confidence: full, informal, abbreviated.
+    for (const [client, evidence] of [
+      ['Sharma & Sons', 'Did GSTR-3B for Sharma & Sons 2h'],
+      ['mehta', 'ITR for Mehta 3.5 hrs'],
+      ['Gupta Assoc.', '45 mins call with Gupta Assoc.'],
+      ['MT', '2h GST for MT'],
+    ]) {
+      expect(clientWordsMissing(client!, evidence!)).toEqual([]);
+    }
+    expect(clientWordsMissing('Gupta Traders', 'worked with mehta traders')).toEqual(['gupta']);
+    expect(clientWordsMissing(null, 'anything')).toEqual([]);
   });
 
   test('the schema is strict: extra fields such as SQL are rejected', () => {
