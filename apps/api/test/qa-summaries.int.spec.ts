@@ -130,7 +130,8 @@ integration('Validated Q&A and cached summaries on PostgreSQL (recorded AI)', ()
   }
   const ask = (question: string, step: QaPlan | object, extra: object = {}) => {
     provider.script({ output: step }, { error: 'AI_REQUEST_REJECTED' });
-    return qa.ask(ids.admin, { question, ...extra });
+    // The recorded plans mean Q3 of FY 2025-26, so the question says so (a year never written is dropped).
+    return qa.ask(ids.admin, { question: `${question} in FY 2025-26`, ...extra });
   };
 
   beforeAll(async () => {
@@ -330,25 +331,27 @@ integration('Validated Q&A and cached summaries on PostgreSQL (recorded AI)', ()
     }
     // AI phrasing that introduces a number not in the result falls back to the template.
     provider.script({ output: plan({ client: names.mehta }) }, { output: { answer: 'About 99 hours.' } });
-    const checked = await qa.ask(ids.admin, { question: 'Hours on Mehta in Q3?' });
+    const checked = await qa.ask(ids.admin, { question: 'Hours on Mehta in Q3 FY 2025-26?' });
     expect(checked).toMatchObject({ answerSource: 'template', answer: expect.stringContaining('5.5 h') });
 
     // The minutes figure (330) written as hours was once accepted because the bare number was in
     // the result. The model now sees only hours, and a duration in the wrong unit is rejected.
     provider.script({ output: plan({ client: names.mehta }) }, { output: { answer: 'Mehta took 330 hours in Q3.' } });
-    const minutesAsHours = await qa.ask(ids.admin, { question: 'Hours on Mehta in Q3?' });
+    const minutesAsHours = await qa.ask(ids.admin, { question: 'Hours on Mehta in Q3 FY 2025-26?' });
     expect(minutesAsHours).toMatchObject({ answerSource: 'template', answer: expect.stringContaining('5.5 h') });
     const shown = provider.requests.at(-1)!;
     expect(shown.task).toBe('qa_answer');
     expect(shown.input).toContain('"total":"5.5 h"');
     expect(shown.input).not.toContain('"total":330');
     provider.script({ output: plan({ client: names.mehta }) }, { output: { answer: 'Mehta took 5.5 hours in Q3.' } });
-    expect(await qa.ask(ids.admin, { question: 'Hours on Mehta in Q3?' })).toMatchObject({ answerSource: 'ai' });
+    expect(await qa.ask(ids.admin, { question: 'Hours on Mehta in Q3 FY 2025-26?' })).toMatchObject({
+      answerSource: 'ai',
+    });
   });
 
   test('an ambiguous name asks which one, and the choice answers without asking the AI again', async () => {
     provider.script({ output: plan({ client: `Sharma ${tag}` }) });
-    const asked = await qa.ask(ids.admin, { question: 'Hours for Sharma?' });
+    const asked = await qa.ask(ids.admin, { question: 'Hours for Sharma in Q3 FY 2025-26?' });
     expect(asked).toMatchObject({ status: 'clarify', field: 'client' });
     if (asked.status !== 'clarify') return;
     // Both Sharma clients are offered, best first (the shared test tag can add a weaker third).
@@ -361,7 +364,7 @@ integration('Validated Q&A and cached summaries on PostgreSQL (recorded AI)', ()
     const calls = provider.requests.length;
     provider.script({ error: 'AI_REQUEST_REJECTED' });
     const chosen = await qa.ask(ids.admin, {
-      question: 'Hours for Sharma?',
+      question: 'Hours for Sharma in Q3 FY 2025-26?',
       plan: asked.plan,
       choices: { client: ids.sharmaTraders },
     });

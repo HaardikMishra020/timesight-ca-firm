@@ -1,4 +1,10 @@
-import { GROQ_BASE_URL, OpenAiCompatibleProvider, groqProvider } from './openai-compatible';
+import {
+  GROQ_BASE_URL,
+  OLLAMA_BASE_URL,
+  OpenAiCompatibleProvider,
+  groqProvider,
+  ollamaProvider,
+} from './openai-compatible';
 import { AiProviderError, type AiRequest } from './provider';
 
 const request: AiRequest = {
@@ -145,6 +151,33 @@ describe('OpenAI-compatible adapter', () => {
   test('the registered Groq factory reports structured output', () => {
     const provider = groqProvider({ apiKey: KEY, baseUrl: null });
     expect(provider.type).toBe('groq');
+    expect([...provider.capabilities]).toEqual(['structured_output']);
+  });
+
+  test('local Ollama needs no key: it calls localhost and sends no Authorization header', async () => {
+    const { impl, calls } = fakeFetch(ok('{"ok":true}'));
+    const local = new OpenAiCompatibleProvider(
+      { apiKey: null, baseUrl: null },
+      { type: 'ollama', defaultBaseUrl: OLLAMA_BASE_URL, keyOptional: true, fetchImpl: impl },
+    );
+    await expect(local.complete(request, new AbortController().signal)).resolves.toMatchObject({
+      output: { ok: true },
+    });
+    expect(calls[0]!.url).toBe('http://localhost:11434/v1/chat/completions');
+    expect(Object.keys(calls[0]!.init.headers as Record<string, string>)).toEqual(['content-type']);
+
+    // A key, when an Admin sets one (for a protected remote Ollama), is still sent.
+    const keyed = fakeFetch(ok('{"ok":true}'));
+    await new OpenAiCompatibleProvider(
+      { apiKey: KEY, baseUrl: 'http://localhost:11434/v1' },
+      { type: 'ollama', keyOptional: true, fetchImpl: keyed.impl },
+    ).complete(request, new AbortController().signal);
+    expect((keyed.calls[0]!.init.headers as Record<string, string>).authorization).toBe(`Bearer ${KEY}`);
+  });
+
+  test('the registered Ollama factory defaults to this machine', async () => {
+    const provider = ollamaProvider({ apiKey: null, baseUrl: null });
+    expect(provider.type).toBe('ollama');
     expect([...provider.capabilities]).toEqual(['structured_output']);
   });
 });

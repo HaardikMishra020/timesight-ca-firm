@@ -18,7 +18,7 @@ import {
   type ReportQuery,
 } from '../domain/report-query';
 import { asReporting } from '../reports/reporting';
-import { planPeriod, QA_PROMPT_VERSIONS, qaPlanSpec, sanitizeQuestion, type QaPlan } from './plan';
+import { planPeriod, QA_PROMPT_VERSIONS, qaPlanSpec, sanitizeQuestion, withWrittenYear, type QaPlan } from './plan';
 import { chosenEntity, resolveEntity, type EntityField, type Named } from './resolve';
 
 export type QaChoices = Partial<Record<EntityField, string>>;
@@ -100,7 +100,7 @@ export class QaService {
       if (planned.status === 'unavailable') {
         return this.log(userId, question, null, { status: 'unavailable' as const, code: planned.code });
       }
-      plan = planned.data;
+      plan = withWrittenYear(planned.data, question);
     }
     if (plan.kind === 'unsupported' || !plan.metric) {
       return this.log(userId, question, plan, {

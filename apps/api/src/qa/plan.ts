@@ -127,6 +127,22 @@ export function qaPlanSpec(question: string): AiCallSpec<QaPlan> {
 }
 
 /**
+ * Drops a year the question never wrote. Models do not know today's date and sometimes add a
+ * year to "this financial year" or "March"; without it the period is resolved against today.
+ * A year counts as written as "2025", "25", or, for a financial year or quarter, by its closing
+ * year ("FY 2025-26", "FY26").
+ */
+export function withWrittenYear(plan: QaPlan, question: string): QaPlan {
+  const year = plan.period?.year;
+  if (year === null || year === undefined) return plan;
+  const numbers = new Set((question.match(/\d+/g) ?? []).map(Number));
+  const financial = plan.period!.type === 'financial_year' || plan.period!.type === 'financial_quarter';
+  const forms = financial ? [year, year % 100, year + 1, (year + 1) % 100] : [year, year % 100];
+  if (forms.some((form) => numbers.has(form))) return plan;
+  return { ...plan, period: { ...plan.period!, year: null } };
+}
+
+/**
  * Computes the plan's period in the firm calendar. No period means this financial year, which
  * the answer states. A month or quarter without a year is its latest occurrence that has started.
  */

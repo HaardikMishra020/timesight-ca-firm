@@ -10,11 +10,15 @@ import {
 } from './provider';
 
 export const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
+/** Ollama's OpenAI-compatible endpoint on this machine. Data never leaves the server. */
+export const OLLAMA_BASE_URL = 'http://localhost:11434/v1';
 
 type Options = {
   type: string;
   /** Used when the connection has no base URL; without either the adapter refuses to call. */
   defaultBaseUrl?: string;
+  /** Self-hosted servers such as Ollama need no key; no Authorization header is sent then. */
+  keyOptional?: boolean;
   /** Reasoning models spend completion tokens before answering, so tiny budgets would cut them off. */
   minCompletionTokens?: number;
   /** Provider-specific request fields for a model (for example, how much reasoning to do). */
@@ -72,7 +76,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
   async complete(request: AiRequest, signal: AbortSignal): Promise<AiResponse> {
     const base = (this.credentials.baseUrl ?? this.options.defaultBaseUrl)?.replace(/\/$/, '');
     if (!base) throw new AiProviderError('AI_REQUEST_REJECTED');
-    if (!this.credentials.apiKey) throw new AiProviderError('AI_AUTH_FAILED');
+    if (!this.credentials.apiKey && !this.options.keyOptional) throw new AiProviderError('AI_AUTH_FAILED');
     const schemaFormat = {
       type: 'json_schema',
       json_schema: { name: request.schemaName, schema: request.jsonSchema, strict: false },
@@ -106,7 +110,10 @@ export class OpenAiCompatibleProvider implements AiProvider {
       return await this.fetchImpl(`${base}/chat/completions`, {
         method: 'POST',
         signal,
-        headers: { authorization: `Bearer ${this.credentials.apiKey}`, 'content-type': 'application/json' },
+        headers: {
+          ...(this.credentials.apiKey ? { authorization: `Bearer ${this.credentials.apiKey}` } : {}),
+          'content-type': 'application/json',
+        },
         body: JSON.stringify({
           model: request.model,
           messages: [
@@ -133,6 +140,22 @@ export const groqProvider: AiProviderFactory = (credentials) =>
     minCompletionTokens: 1024,
     extraFields: (model) =>
       model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low', include_reasoning: false } : {},
+  });
+
+/**
+ * Ollama on this machine (or a URL the Admin gives): open-source models served locally, so email
+ * text and answers never leave the server. No key is needed.
+ */
+export const ollamaProvider: AiProviderFactory = (credentials) =>
+  new OpenAiCompatibleProvider(credentials, {
+    type: 'ollama',
+    defaultBaseUrl: OLLAMA_BASE_URL,
+    keyOptional: true,
+    minCompletionTokens: 1024,
+    // Thinking models (Qwen 3.x and others) otherwise reason at length before answering, filling
+    // the context and taking minutes; the answer is a validated JSON object, not an essay.
+    // Non-thinking models accept and ignore the field.
+    extraFields: () => ({ reasoning_effort: 'none' }),
   });
 
 /** Any other OpenAI-compatible service; the connection must give its base URL. */

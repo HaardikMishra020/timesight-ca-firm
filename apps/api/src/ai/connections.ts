@@ -21,6 +21,7 @@ export const PROVIDER_TYPES = [
   'azure_openai',
   'mistral',
   'groq',
+  'ollama',
   'openai_compatible',
 ] as const;
 export type ProviderType = (typeof PROVIDER_TYPES)[number];

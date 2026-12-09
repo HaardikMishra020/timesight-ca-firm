@@ -109,6 +109,15 @@ export class EvidenceMismatch extends Error {
   }
 }
 
+/**
+ * The prompt lists categories as "Name: description"; small local models sometimes copy the whole
+ * line ("GST: Goods and services tax returns"). Category names contain no ": ", so keep the name.
+ */
+export function categoryName(raw: string | null) {
+  const name = raw?.split(': ')[0]?.trim();
+  return name || null;
+}
+
 /** "On 06-12-2026," -> "06-12-2026": the connecting word and punctuation are not part of the date. */
 const bareDate = (text: string) =>
   text
@@ -166,7 +175,7 @@ export function linesFromTextExtraction(sanitizedBody: string, extraction: TextE
     return {
       sourceRef: `body:${hash}:${occurrence}`,
       clientRaw: entry.client?.trim() ?? '',
-      categoryRaw: entry.category?.trim() || null,
+      categoryRaw: categoryName(entry.category),
       description: entry.description.trim() || entry.evidence.trim().slice(0, 500),
       minutes,
       workDate,

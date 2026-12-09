@@ -1,5 +1,6 @@
 import type { SheetTable } from '../extraction/sheet-parser';
 import {
+  categoryName,
   checkLayoutProposal,
   EvidenceMismatch,
   linesFromTextExtraction,
@@ -152,6 +153,16 @@ describe('AI text extraction output', () => {
         ['Gupta', ':2'],
       ]);
     });
+  });
+
+  test('a category copied with its description ("GST: GST returns") keeps only the name', () => {
+    const [line] = linesFromTextExtraction(body, {
+      entries: [entry({ category: 'GST: Goods and services tax returns' })],
+    });
+    expect(line!.categoryRaw).toBe('GST');
+    expect(categoryName('ROC / Company Law Compliance')).toBe('ROC / Company Law Compliance');
+    expect(categoryName('  ')).toBeNull();
+    expect(categoryName(null)).toBeNull();
   });
 
   test('the schema is strict: extra fields such as SQL are rejected', () => {

@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { AiGatewayError, type AiCallSpec, type AiGateway, type AiUsageRecord } from '../ai/ai-gateway';
+import { neighboursFor, type Embedder } from '../ai/embeddings';
 import { PROMPT_VERSIONS } from '../ai/tasks';
 import { normalizeClientName } from '../domain/client-name';
 import type { ExtractedLine } from '../extraction/types';
@@ -36,6 +37,8 @@ const STOP_WORDS = new Set([
 ]);
 
 type Named = { id: string; name: string };
+/** `byMeaning`: found only by local embeddings, not by spelling, a shared word or initials. */
+type Candidate = Named & { byMeaning?: true };
 type Call = <T>(spec: AiCallSpec<T>) => Promise<T | null>;
 
 const pickSchema = z
@@ -90,9 +93,14 @@ export function tiedOnWords(rawName: string, candidates: Named[]) {
 
 /**
  * Up to eight active clients the name could mean: similar spelling, a shared word ("Sharma ji's
- * firm" -> clients with "sharma"), or matching initials ("MT" -> Mehta Traders).
+ * firm" -> clients with "sharma"), matching initials ("MT" -> Mehta Traders), or a similar meaning
+ * found by local embeddings (`neighbours`, "the textile people" -> Gupta Textiles).
  */
-export async function clientCandidates(db: Pool | PoolClient, rawName: string): Promise<Named[]> {
+export async function clientCandidates(
+  db: Pool | PoolClient,
+  rawName: string,
+  neighbours: Named[] = [],
+): Promise<Candidate[]> {
   const normalized = normalizeClientName(rawName);
   if (!normalized) return [];
   const words = distinctiveWords(rawName);
@@ -107,12 +115,19 @@ export async function clientCandidates(db: Pool | PoolClient, rawName: string): 
      ORDER BY score DESC,c.canonical_name LIMIT 500`,
     [normalized, words.map((word) => `\\m${word}`), compact],
   );
-  const picked = new Map<string, Named>();
+  const picked = new Map<string, Candidate>();
+  // Keep room for the meaning-based neighbours that spelling did not find.
+  const room = MAX_CANDIDATES - Math.min(neighbours.length, MAX_CANDIDATES);
   for (const row of rows.rows) {
+    if (picked.size >= room && !picked.has(row.id)) break;
     const sharesWord = words.some((word) => new RegExp(`\\b${word}`).test(row.alias));
     const initialsMatch = compact.length >= 2 && compact.length <= 5 && initials(row.alias) === compact;
     if (row.score >= 0.15 || sharesWord || initialsMatch) picked.set(row.id, { id: row.id, name: row.name });
     if (picked.size >= MAX_CANDIDATES) break;
+  }
+  for (const neighbour of neighbours) {
+    if (picked.size >= MAX_CANDIDATES) break;
+    if (!picked.has(neighbour.id)) picked.set(neighbour.id, { ...neighbour, byMeaning: true });
   }
   return [...picked.values()];
 }
@@ -128,6 +143,7 @@ export async function assistMatching(
   threshold: number,
   usage: AiUsageRecord[],
   onAi: (providerType: string, model: string, promptVersion: string) => void,
+  embedder?: Embedder,
 ): Promise<ExtractedLine[]> {
   if (!lines.length) return lines;
   let unavailable = false;
@@ -164,12 +180,19 @@ export async function assistMatching(
       if (!key) continue;
       unsure.set(key, [...(unsure.get(key) ?? []), index]);
     }
-    const clientItems: Array<{ ref: string; indexes: number[]; candidates: Named[]; name: string; context: string }> =
-      [];
+    const clientItems: Array<{
+      ref: string;
+      indexes: number[];
+      candidates: Candidate[];
+      name: string;
+      context: string;
+    }> = [];
+    const unsureNames = [...unsure.values()].slice(0, MAX_ITEMS).map((indexes) => result[indexes[0]!]!.clientRaw);
+    const neighbours = await neighboursFor(db, embedder, unsureNames).catch(() => new Map<string, Named[]>());
     for (const indexes of unsure.values()) {
       if (clientItems.length >= MAX_ITEMS) break;
       const first = result[indexes[0]!]!;
-      const candidates = await clientCandidates(db, first.clientRaw);
+      const candidates = await clientCandidates(db, first.clientRaw, neighbours.get(first.clientRaw));
       if (!candidates.length) continue;
       if (tiedOnWords(first.clientRaw, candidates)) {
         // "Patel" with Patel Sons and Patel Traders: a person chooses, the AI is not asked.
@@ -203,7 +226,9 @@ export async function assistMatching(
         const code = pick.choice ? /^C(\d+)$/.exec(pick.choice) : null;
         const chosen = item && code ? item.candidates[Number(code[1]) - 1] : undefined;
         if (!item || !chosen) continue;
-        const hint = { clientId: chosen.id, confidence: Math.min(pick.confidence, AI_MATCH_CAP) };
+        // A client found only by meaning stays below the firm threshold: a person confirms it.
+        const cap = chosen.byMeaning ? Math.min(AI_MATCH_CAP, threshold - 0.05) : AI_MATCH_CAP;
+        const hint = { clientId: chosen.id, confidence: Math.max(0, Math.min(pick.confidence, cap)) };
         for (const index of item.indexes) result[index]!.clientHint = hint;
       }
     }

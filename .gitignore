@@ -13,3 +13,8 @@ apps/api/objects/
 
 backups/
 *.tsbuildinfo
+
+# Python (services/ai-sidecar)
+__pycache__/
+.pytest_cache/
+.venv/

@@ -1,6 +1,6 @@
 import { canonicalNumber, durationMismatches, minuteForms, numbersIn, unknownNumbers } from '../ai/numbers';
 import { compileQaQuery } from '../domain/report-query';
-import { planPeriod, qaPlanSchema, qaPlanSpec, type QaPlan } from './plan';
+import { planPeriod, qaPlanSchema, qaPlanSpec, withWrittenYear, type QaPlan } from './plan';
 import { filtersText, templateAnswer } from './qa.service';
 
 const base: QaPlan = {
@@ -98,6 +98,21 @@ describe('Q&A periods are computed in code', () => {
     expect(planPeriod({ ...base, period: period({ type: 'financial_quarter', quarter: 3 }) }, today, 4).from).toBe(
       '2026-10-01',
     );
+  });
+
+  test('a year the question never wrote is dropped, so "this financial year" means this one', () => {
+    const today = '2026-12-09';
+    const fy = (year: number) => ({ ...base, period: period({ type: 'financial_year', year }) });
+    // A local model added 2025 to "this financial year" in December 2026.
+    const guessed = withWrittenYear(fy(2025), 'Who worked on Sharma & Sons this financial year?');
+    expect(planPeriod(guessed, today, 4)).toMatchObject({ from: '2026-04-01', toExclusive: '2027-04-01' });
+    for (const written of ['hours in FY 2025-26', 'hours in FY26', 'hours in 2025']) {
+      expect(withWrittenYear(fy(2025), written).period!.year).toBe(2025);
+    }
+    const march = { ...base, period: period({ type: 'month', month: 3, year: 2024 }) };
+    expect(withWrittenYear(march, 'GST hours in March')!.period!.year).toBeNull();
+    expect(withWrittenYear(march, 'GST hours in March 2024')!.period!.year).toBe(2024);
+    expect(withWrittenYear(base, 'total hours')).toBe(base);
   });
 
   test('relative days and "last N days" are single firm-calendar days counted back from today', () => {

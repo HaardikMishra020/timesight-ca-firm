@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { AiGateway, AiGatewayError, writeUsage, type AiUsageRecord } from '../ai/ai-gateway';
@@ -10,6 +10,7 @@ import {
   sanitizeEmailText,
   textExtractionSpec,
 } from '../ai/tasks';
+import { SidecarEmbedder } from '../ai/embeddings';
 import { AiHold, HOLD_CODES, HOLD_DELAY, markRejectedKeys, PAUSE_ERRORS, pauseAi } from '../ai/pause';
 import { DatabaseService } from '../database/database.module';
 import { MimeError, parseMime, SHEET_MIME_TYPES, type SheetKind } from '../extraction/mime';
@@ -109,6 +110,7 @@ export class EmailProcessingService {
     private readonly database: DatabaseService,
     private readonly objects: ObjectStore,
     private readonly ai: AiGateway,
+    @Optional() private readonly embedder?: SidecarEmbedder,
   ) {}
 
   private get pool(): Pool {
@@ -234,8 +236,14 @@ export class EmailProcessingService {
     }
     if (!lines.length && !issues.size) issues.add('no_timesheet_content');
     // Names and descriptions the spelling rules could not settle get an AI suggestion, if AI is set up.
-    lines = await assistMatching(this.pool, this.ai, lines, await this.threshold(), state.usage, (...run) =>
-      this.noteAi(state, ...run),
+    lines = await assistMatching(
+      this.pool,
+      this.ai,
+      lines,
+      await this.threshold(),
+      state.usage,
+      (...run) => this.noteAi(state, ...run),
+      this.embedder,
     );
     if (lines.length && email.subject && CORRECTION_SUBJECT.test(email.subject)) issues.add('possible_correction');
     return this.commit(email, message.text, attachments, layouts, lines, [...issues], state);
