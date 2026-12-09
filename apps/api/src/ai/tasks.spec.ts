@@ -196,6 +196,42 @@ describe('AI text extraction output', () => {
     expect(clientWordsMissing(null, 'anything')).toEqual([]);
   });
 
+  test('one duration given to two clients in one quote goes to review; "each" still splits', () => {
+    // llama3.2:3b quoted the whole sentence for every entry and gave "1.5hrs" to Gupta and Mehta.
+    const email =
+      'i helped gupta in cleaning utensils then worked with mehta traders on gst work for 1.5hrs, then helped Gupta Textiles Pvt Ltd in payroll compliance.';
+    const shared = linesFromTextExtraction(email, {
+      entries: [
+        entry({ client: 'Gupta', hours_text: '1.5hrs', evidence: email }),
+        entry({ client: 'Mehta Traders', hours_text: '1.5hrs', evidence: email }),
+        entry({ client: 'Gupta Textiles Pvt Ltd', hours_text: null, evidence: email }),
+      ],
+    });
+    expect(shared.map((line) => line.minutes)).toEqual([null, null, null]);
+    expect(shared.map((line) => line.aiConfidence!.hours)).toEqual([0, 0, 0]);
+
+    // The same duration written twice in separate clauses is not shared.
+    const separate = linesFromTextExtraction(body, {
+      entries: [entry({}), entry({ client: 'Mehta', hours_text: '3.5 hrs', evidence: 'ITR for Mehta 3.5 hrs' })],
+    });
+    expect(separate.map((line) => line.minutes)).toEqual([120, 210]);
+
+    for (const quote of [
+      'Did 2 hours each on Sharma & Sons and Gupta Associates for audit prep.',
+      'Spent 1h on both Sharma & Sons and Gupta Associates.',
+      'Billed 30 min per client to Sharma & Sons and Gupta Associates.',
+    ]) {
+      const hours = /\d+\s*(?:hours|h|min)/.exec(quote)![0];
+      const lines = linesFromTextExtraction(quote, {
+        entries: [
+          entry({ client: 'Sharma & Sons', hours_text: hours, evidence: quote }),
+          entry({ client: 'Gupta Associates', hours_text: hours, evidence: quote }),
+        ],
+      });
+      expect(lines.every((line) => line.minutes !== null)).toBe(true);
+    }
+  });
+
   test('the schema is strict: extra fields such as SQL are rejected', () => {
     const output = { entries: [{ ...entry({}), sql: 'DELETE FROM time_entries' }] };
     expect(textExtractionSchema.safeParse(output).success).toBe(false);

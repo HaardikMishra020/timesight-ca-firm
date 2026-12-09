@@ -34,7 +34,7 @@ are; a local model is just another provider behind the AI gateway.
 
 ### Scorecard (12 synthetic emails, Timesight's real prompt, schema and evidence checks)
 
-Script: [`local-ai-lab/text-extraction-bench.js`](../local-ai-lab/text-extraction-bench.js). Each
+Script: the first version of [`local-ai-lab/benchmark.js`](../local-ai-lab/benchmark.js) (Day 4). Each
 expected entry scores client found, category, minutes and date; plus one point for the entry count.
 
 | Model        | Valid JSON | Score       | Avg latency (warm) | Notes                                               |
@@ -197,3 +197,109 @@ small time cost, and it costs nothing when the first answer is already right.
 ### Checks
 
 312 API tests and 12 sidecar tests pass; lint, format and API build clean.
+
+## Day 4 (9 Dec 2026): Benchmark
+
+### Method
+
+[`local-ai-lab/benchmark.js`](../local-ai-lab/benchmark.js) sends 19 synthetic emails
+([`benchmark-emails.js`](../local-ai-lab/benchmark-emails.js): relative and written dates, ranges,
+"each", no duration, two similar clients, Hinglish, initials, abbreviations, line format, minutes,
+company-law work, three entries, an empty email and a prompt injection) through each configuration
+with **Timesight's own adapters, prompt, schema and evidence rules**. Groq uses the connection saved
+in Timesight (key decrypted in memory only). Temperature 0, one run per email.
+
+- **Accuracy**: per expected entry, client found + category + minutes + date, plus the entry count.
+- **Confident errors**: a wrong (or unasked-for) entry that still has a client, a category, hours
+  and confidence at or above 0.85 after Timesight's rules. This is a cautious proxy for a wrong
+  auto-confirmation; client and category matching in the database may still catch some of them.
+- **Review share**: entries that would need a person (missing hours/client/category or low confidence).
+- **Latency**: per email on this laptop (RTX 4050 6 GB); Groq is over the internet.
+
+### Results
+
+| Configuration             | Valid | Accuracy          | Confident errors | Review share | p50   | p95      |
+| ------------------------- | ----- | ----------------- | ---------------- | ------------ | ----- | -------- |
+| Groq `openai/gpt-oss-20b` | 18/19 | 77% (89/115)      | 0                | 48%          | 0.7 s | 1.4 s    |
+| Ollama `qwen3.5:4b`       | 18/19 | 93% (107/115)     | 1                | 28%          | 2.9 s | 8.4 s    |
+| LangGraph + `qwen3.5:4b`  | 18/19 | 93% (107/115)     | 1                | 28%          | 2.8 s | 8.1 s    |
+| Ollama `qwen2.5:7b`       | 19/19 | 81% (93/115)      | 1                | 40%          | 4.8 s | 11.7 s   |
+| LangGraph + `qwen2.5:7b`  | 19/19 | **95%** (109/115) | 1                | 32%          | 8.1 s | 19.1 s   |
+| Ollama `llama3.2:3b`      | 19/19 | 89% (102/115)     | **3**            | 48%          | 1.5 s | 32.0 s\* |
+| LangGraph + `llama3.2:3b` | 19/19 | 89% (102/115)     | **3**            | 48%          | 1.5 s | 5.3 s    |
+
+\* includes loading the model on the first email.
+
+| Model         | Size on disk | Memory while serving      | Licence                     |
+| ------------- | ------------ | ------------------------- | --------------------------- |
+| `qwen3.5:4b`  | 3.3 GB       | 3.1 GB, 100% GPU          | Apache 2.0                  |
+| `qwen2.5:7b`  | 4.7 GB       | 5.2 GB, 82% GPU / 18% CPU | Apache 2.0                  |
+| `llama3.2:3b` | 2.0 GB       | 2.6 GB, 100% GPU          | Llama 3.2 Community Licence |
+
+### What the numbers say
+
+- **Local models beat Groq's `gpt-oss-20b` on this email set.** Groq mostly left categories empty
+  ("each", "two patels", "no duration"), missed the initials email and once quoted evidence that is
+  not in the email (rejected, as it should be). It is 4–6x faster.
+- **The one confident error shared by every local model** is "1h call with Patel Sons about their
+  notice" classed as _Tax Notices and Litigation_ instead of _Client Communication and Meetings_:
+  arguably a judgement call rather than a mistake.
+- **Llama 3.2 3B is fast but unsafe**: it put "GST" in the client field and a category description
+  in the category, and gave one quoted "1.5hrs" to two clients at once (see below). Not recommended.
+- **The LangGraph flow helps a model that makes format slips** (7b: 81% → 95%) and costs nothing
+  for one that does not (4b). It did not help Llama, whose mistakes pass every format check.
+- **Hinglish "2 ghante"** is read by every model but Timesight's hour parser ignores _ghante_, so
+  minutes stay empty and the entry goes to review (a parser gap, unchanged).
+
+### Safety finding: one duration given to two clients
+
+Llama quoted the whole sentence as the evidence of all three entries in
+"…helped gupta in cleaning utensils then worked with mehta traders on gst work for 1.5hrs, then
+helped Gupta Textiles…" and gave "1.5hrs" to both Gupta and Mehta Traders. Timesight's existing
+guard (drop the hours when the shared quote names other clients but not this one) does not fire,
+because the quote names both. Result: 90 minutes would be counted twice, at high confidence. This
+can happen with any provider that quotes too much.
+
+**Fixed in Timesight (all providers):** when two or more entries whose clients the quote names share
+the same quote and the same duration, and the quote does not say "each", "both", "per" or
+"respectively", their hours are dropped and the entries go to review (`sharedDuration` in
+`apps/api/src/ai/tasks.ts`). Rerun on Llama: the confident error is gone; Mehta Traders now waits for
+a person instead of being counted twice. "2 hours each on A and B" still gives both clients 2 hours.
+
+### Embedding models (client by meaning)
+
+[`local-ai-lab/embedding-compare.py`](../local-ai-lab/embedding-compare.py), 10 phrases including
+Hinglish ("kapda mill wale", "mehta ji ki dukaan"), 6 synthetic clients:
+
+| Model                            | Right client first | Avg margin over best wrong | Size   |
+| -------------------------------- | ------------------ | -------------------------- | ------ |
+| `BAAI/bge-small-en-v1.5`         | **10/10**          | +0.089                     | 130 MB |
+| `intfloat/multilingual-e5-small` | 6/10               | +0.018                     | 470 MB |
+
+The smaller English model is clearly better here, even on Hinglish written in Latin letters. Its
+margins are still small, which supports the rule that a client found only by meaning goes to review.
+
+### Recommendation per task
+
+| Task                       | Recommended now                                                   | Why                                                                |
+| -------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Email text extraction      | `qwen3.5:4b` (or LangGraph + `qwen2.5:7b` where a GPU has ≥ 8 GB) | Best accuracy that fits a 6 GB GPU; 7b + flow is the most accurate |
+| Client / category matching | `qwen3.5:4b`, candidates from `bge-small`                         | Short prompts; picks only from a fixed list                        |
+| Ask (question → plan)      | `qwen3.5:4b`                                                      | Valid plans in 1–3 s; year guard added on Day 2                    |
+| Summaries                  | `qwen3.5:4b`                                                      | Numbers are checked against the facts anyway                       |
+| Embeddings                 | `BAAI/bge-small-en-v1.5` on CPU                                   | Best of the two tried, tiny, no GPU needed                         |
+
+### Hardware sizing (estimates from these runs)
+
+- **This laptop (6 GB GPU, 16 GB RAM)** runs the whole stack: `qwen3.5:4b` fully on the GPU,
+  embeddings on the CPU, PostgreSQL in Docker. At ~3–8 s per email, one GPU handles several hundred
+  emails an hour, far above a single firm's volume.
+- **A small office server**: one NVIDIA GPU with 12–16 GB (for example an RTX 4060 Ti 16 GB or an
+  RTX 4000-class card), 32 GB RAM, 8+ CPU cores, SSD. That runs 7–9B models fully on the GPU
+  (the 7b spilled to the CPU here, which is why it was slower) with room for embeddings and the
+  sidecar. CPU-only serving was not measured; expect several times slower.
+- **Bigger models** (14B+, or 27B such as `qwen3.5:27b`) need 16–24 GB of GPU memory and were not
+  tested.
+
+Not covered: a larger real-email set (only synthetic emails were used), several runs per email to
+measure variation, `llama3.1:8b` (not downloaded), and CPU-only serving.

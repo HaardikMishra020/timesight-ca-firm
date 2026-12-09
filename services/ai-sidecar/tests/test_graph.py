@@ -118,7 +118,8 @@ def test_repairs_stop_after_the_limit_and_the_last_answer_is_returned():
 
 def test_the_endpoint_speaks_openai_chat_completions():
     llm = ScriptedLlm(GOOD)
-    app.dependency_overrides[get_llm_factory] = lambda: (lambda max_tokens: llm)
+    picked: list = []
+    app.dependency_overrides[get_llm_factory] = lambda: (lambda max_tokens, model: picked.append(model) or llm)
     try:
         client = TestClient(app)
         response = client.post(
@@ -130,6 +131,10 @@ def test_the_endpoint_speaks_openai_chat_completions():
         assert body["choices"][0]["message"]["content"] == GOOD
         assert body["usage"] == {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}
         assert body["graph"] == {"trace": ["extract", "check"], "repairs": 0, "open_problems": 0}
+        assert picked == [None]  # GRAPH_LLM by default
+        llm.replies.append(GOOD)
+        chosen = client.post("/v1/chat/completions", json={"model": f"{GRAPH_MODEL}:qwen2.5:7b", "messages": MESSAGES})
+        assert picked[-1] == "qwen2.5:7b" and chosen.json()["model"] == f"{GRAPH_MODEL}:qwen2.5:7b"
         assert client.post("/v1/chat/completions", json={"model": "gpt-4", "messages": MESSAGES}).status_code == 404
         assert client.post("/v1/chat/completions", json={"model": GRAPH_MODEL, "messages": []}).status_code == 400
     finally:

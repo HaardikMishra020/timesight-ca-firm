@@ -27,12 +27,12 @@ folder (`%USERPROFILE%\.cache\huggingface`, `~/.cache/huggingface` on Linux) fro
 Then, in `apps/api/.env`: `EMBEDDING_SERVICE_URL=http://127.0.0.1:8100`, and restart the API and
 worker. Client aliases are embedded automatically the next time an email needs AI matching.
 
-| Setting            | Default                  | Meaning                                         |
-| ------------------ | ------------------------ | ----------------------------------------------- |
-| `EMBEDDING_MODEL`  | `BAAI/bge-small-en-v1.5` | Any sentence-transformers model on Hugging Face |
-| `EMBEDDING_DEVICE` | `cpu`                    | `cuda` with a CUDA build of PyTorch             |
-| `OLLAMA_URL`       | `http://127.0.0.1:11434` | Ollama server used by the graph                 |
-| `GRAPH_LLM`        | `qwen3.5:4b`             | Ollama model the graph calls                    |
+| Setting            | Default                  | Meaning                                                                                     |
+| ------------------ | ------------------------ | ------------------------------------------------------------------------------------------- |
+| `EMBEDDING_MODEL`  | `BAAI/bge-small-en-v1.5` | Any sentence-transformers model on Hugging Face                                             |
+| `EMBEDDING_DEVICE` | `cpu`                    | `cuda` with a CUDA build of PyTorch                                                         |
+| `OLLAMA_URL`       | `http://127.0.0.1:11434` | Ollama server used by the graph                                                             |
+| `GRAPH_LLM`        | `qwen3.5:4b`             | Ollama model the graph calls; a request for `timesight-extract-graph:<model>` picks another |
 
 ## Endpoints
 

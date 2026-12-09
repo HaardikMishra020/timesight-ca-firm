@@ -433,6 +433,21 @@ integration('Example timesheet emails, end to end on PostgreSQL (recorded AI)', 
     expect(Number(row!.confidence_client)).toBeCloseTo(0.3);
   });
 
+  test('one written duration given to two clients is not counted twice: both go to review', async () => {
+    // A model quoted the whole sentence for both entries and gave its one duration to each client.
+    const body = `Helped ${names.gupta} with filing, then worked with ${names.mehta} on gst work for 1.5hrs.`;
+    provider.script(
+      prose(
+        { client: names.gupta, category: 'GST', hours_text: '1.5hrs', evidence: body },
+        { client: names.mehta, category: 'GST', hours_text: '1.5hrs', evidence: body },
+      ),
+    );
+    const { id } = await send(body);
+    const rows = await entries(id);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row).toMatchObject({ minutes: null, status: 'needs_review' });
+  });
+
   test('24, 25: a revised timesheet is flagged; an instruction to log 100 hours confirms nothing', async () => {
     const revised = `Morning: 2.5h GST filing for ${names.mehta}.`;
     provider.script(prose({ client: names.mehta, category: 'GST', hours_text: '2.5h', evidence: revised }));

@@ -109,6 +109,9 @@ export class EvidenceMismatch extends Error {
   }
 }
 
+/** Words that make one written duration apply to several clients: "2 hours each", "both", "per client". */
+const EACH = /\b(each|both|per|apiece|every one|respectively)\b/i;
+
 /** Client confidence when the model's client is not written in the entry's evidence. */
 export const UNQUOTED_CLIENT_CONFIDENCE = 0.3;
 
@@ -168,6 +171,20 @@ export function linesFromTextExtraction(sanitizedBody: string, extraction: TextE
       .some((word) => word.length >= 3 && evidence.includes(word));
   };
   const quoteNamesAClient = new Set(unique.filter(namesClient).map((entry) => squash(entry.evidence)));
+  // One duration in one quote, given to two or more entries, counts the same time twice unless the
+  // quote says it applies to each ("2 hours each", "both", "per client"). Such hours go to review.
+  const durationUses = new Map<string, number>();
+  const durationKey = (entry: TextExtraction['entries'][number]) =>
+    entry.hours_text ? `${squash(entry.evidence)}\u0000${squash(entry.hours_text)}` : null;
+  // Entries whose client the quote does not name already lose their hours (misattached, above).
+  for (const entry of unique.filter(namesClient)) {
+    const key = durationKey(entry);
+    if (key) durationUses.set(key, (durationUses.get(key) ?? 0) + 1);
+  }
+  const sharedDuration = (entry: TextExtraction['entries'][number]) => {
+    const key = durationKey(entry);
+    return Boolean(key && durationUses.get(key)! > 1 && !EACH.test(entry.evidence));
+  };
   return unique.map((entry) => {
     const evidence = squash(entry.evidence);
     const misattached = quoteNamesAClient.has(evidence) && !namesClient(entry);
@@ -184,7 +201,9 @@ export function linesFromTextExtraction(sanitizedBody: string, extraction: TextE
     occurrences.set(hash, occurrence);
     // "2-3 hours": the model may quote only "3 hours", but a range is not a duration to trust.
     const minutes =
-      hoursText && !misattached && !insideRange(evidence, squash(hoursText)) ? parseMinutes(hoursText) : null;
+      hoursText && !misattached && !sharedDuration(entry) && !insideRange(evidence, squash(hoursText))
+        ? parseMinutes(hoursText)
+        : null;
     const unquotedClient = clientWordsMissing(entry.client, entry.evidence).length > 0;
     return {
       sourceRef: `body:${hash}:${occurrence}`,

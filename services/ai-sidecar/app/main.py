@@ -89,12 +89,12 @@ def embed(request: EmbedRequest, embedder: Embedder = Depends(get_embedder)) -> 
     return EmbedResponse(model=embedder.name, dimensions=embedder.dimensions, vectors=embedder.embed(texts))
 
 
-def ollama_llm(max_tokens: int = 2048) -> Llm:
+def ollama_llm(max_tokens: int = 2048, model: str | None = None) -> Llm:
     """The graph's LLM: the local Ollama model, with thinking off and the caller's JSON schema."""
 
     def call(messages, response_format):
         body = {
-            "model": GRAPH_LLM,
+            "model": model or GRAPH_LLM,
             "messages": messages,
             "temperature": 0,
             "max_completion_tokens": max_tokens,
@@ -119,7 +119,10 @@ def get_llm_factory():
 @app.post("/v1/chat/completions")
 def chat_completions(body: dict, llm_factory=Depends(get_llm_factory)):
     """OpenAI Chat Completions shape, so Timesight's existing adapter can call the graph."""
-    if body.get("model") != GRAPH_MODEL:
+    # "timesight-extract-graph" uses GRAPH_LLM; "timesight-extract-graph:qwen2.5:7b" picks the Ollama model.
+    requested = str(body.get("model") or "")
+    name, _, llm_model = requested.partition(":")
+    if name != GRAPH_MODEL:
         return JSONResponse({"error": {"message": f"Unknown model; this server offers {GRAPH_MODEL}"}}, 404)
     messages = [
         {"role": str(m.get("role")), "content": str(m.get("content") or "")}
@@ -130,14 +133,14 @@ def chat_completions(body: dict, llm_factory=Depends(get_llm_factory)):
         return JSONResponse({"error": {"message": "messages are required"}}, 400)
     max_tokens = int(body.get("max_completion_tokens") or body.get("max_tokens") or 2048)
     try:
-        state = run_extraction(llm_factory(max_tokens), messages, body.get("response_format"))
+        state = run_extraction(llm_factory(max_tokens, llm_model or None), messages, body.get("response_format"))
     except httpx.HTTPError:
         return JSONResponse({"error": {"message": "The local model is not reachable"}}, 503)
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex}",
         "object": "chat.completion",
         "created": int(time.time()),
-        "model": GRAPH_MODEL,
+        "model": requested,
         "choices": [{"index": 0, "message": {"role": "assistant", "content": state["answer"]}, "finish_reason": "stop"}],
         "usage": {
             "prompt_tokens": state["prompt_tokens"],
